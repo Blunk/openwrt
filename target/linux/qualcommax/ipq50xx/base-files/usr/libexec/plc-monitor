@@ -1,0 +1,116 @@
+#!/bin/sh
+# Run by /etc/init.d/plc (procd) next to plc-host: drives the Powerline LED
+# and keeps the chip's PIB.
+#
+#   plc-monitor          LED off / on (a peer is in the network) / blinking
+#                        (pairing); saves each PIB the chip hands over to
+#                        /etc/plc/paired.pib
+#   plc-monitor connect  start HomePlug AV push-button pairing (Connect button)
+#   plc-monitor save     save the last PIB upload; run before plchost starts,
+#                        which truncates user.pib
+#
+# The chip has no flash. When its PIB changes (a new NMK from push-button
+# pairing or set from another adapter) it asks the host to store it
+# (VS_HOST_ACTION 0x02); plchost reads it into user.pib, resets the chip and
+# boots it from that file. Saved, it replaces the factory PIB on the next
+# boot. Do not read the PIB from the chip here: a host read while the chip
+# uploads leaves its module lock taken ("Can't Lock Flash Memory").
+
+PLC_DIR=/tmp/plc
+PAIRED=/etc/plc/paired.pib
+PAIRING=$PLC_DIR/pairing	# "<deadline> <stations>" while pairing
+PAIR_TIME=120			# seconds, the HomePlug AV push-button window
+LED=/sys/class/leds/green:plc
+
+ifname=plc
+[ -e /sys/class/net/plc/master ] && \
+	ifname=$(basename "$(readlink /sys/class/net/plc/master)")
+
+now() {
+	local up rest
+	read up rest < /proc/uptime
+	echo ${up%.*}
+}
+
+# Other stations in the chip's network(s); empty if the chip did not answer.
+stations() {
+	local out
+	out=$(plctool -i "$ifname" -m local 2>/dev/null) || return
+	echo "$out" | grep -c 'station->MAC'
+}
+
+# Keep the PIB plchost received from the chip. boot.pib is overwritten in
+# place, so a respawned plchost boots the chip from it as well.
+save_pib() {
+	local pib=$PLC_DIR/user.pib
+
+	[ -s $pib ] || return
+	cmp -s $pib $PAIRED && return
+	modpib -v $pib >/dev/null 2>&1 || return	# still being written
+
+	mkdir -p ${PAIRED%/*}
+	cp $pib $PAIRED.new && mv $PAIRED.new $PAIRED && sync
+	cat $pib > $PLC_DIR/boot.pib
+	logger -t plc "PIB from the chip saved to $PAIRED" \
+		"($(modpib -v $pib | sed -n 's/^[[:space:]]*\(NID .*\)/\1/p'))"
+}
+
+led_state=
+led() {
+	[ -d $LED ] && [ "$1" != "$led_state" ] || return
+	led_state=$1
+	case $1 in
+	blink)
+		echo timer > $LED/trigger
+		echo 200 > $LED/delay_on
+		echo 200 > $LED/delay_off
+		;;
+	on)
+		echo none > $LED/trigger
+		cat $LED/max_brightness > $LED/brightness
+		;;
+	*)
+		echo none > $LED/trigger
+		echo 0 > $LED/brightness
+		;;
+	esac
+}
+
+connect() {
+	local n
+
+	n=$(stations)
+	[ -n "$n" ] || { echo "plc: chip not running" >&2; return 1; }
+	plctool -q -i "$ifname" -B join local >/dev/null || return 1
+	echo "$(($(now) + PAIR_TIME)) $n" > $PAIRING
+	led blink
+	logger -t plc "push-button pairing started"
+}
+
+case "$1" in
+connect) connect; exit ;;
+save) save_pib; exit 0 ;;
+esac
+
+while true; do
+	save_pib
+	n=$(stations)
+
+	if [ -f $PAIRING ]; then
+		led blink
+		read deadline before < $PAIRING
+		if [ "${n:-0}" -gt "$before" ]; then
+			logger -t plc "push-button pairing done, $n station(s)"
+			rm -f $PAIRING
+		elif [ "$(now)" -ge "$deadline" ]; then
+			logger -t plc "push-button pairing timed out"
+			rm -f $PAIRING
+		else
+			sleep 2
+			continue
+		fi
+	fi
+
+	[ "${n:-0}" -gt 0 ] && led on || led off
+	sleep 10
+done

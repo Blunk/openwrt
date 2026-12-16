@@ -172,14 +172,58 @@ linksys_mx_pre_upgrade() {
 	fi
 }
 
+# AVM FRITZ!Powerline 1240 AX: the kernel goes to fit0, where the boot loader
+# loads slot 0 from; the boot loader cannot read UBI, so the root file system
+# is the usual UBI volume "rootfs" the kernel finds itself. FRITZ!OS's volumes
+# go away; the Powerline chip's firmware and factory PIB, taken from its file
+# system, move to UBI volume "plc" first (see /etc/init.d/plc).
+avm_fritzpowerline_check_image() {
+	local ubidev
+
+	if [ "$(tr -d '\0' < /proc/device-tree/chosen/linux_fs_start)" != 0 ]; then
+		echo "The boot loader boots slot 1: set linux_fs_start to 0 in EVA first."
+		return 1
+	fi
+	ubidev=$(nand_find_ubi avm-ubi)
+	[ -n "$ubidev" ] && [ -n "$(nand_find_volume $ubidev plc)" ] && return 0
+	[ -s /tmp/plc/fw.nvm ] && [ -s /tmp/plc/factory.pib ] && return 0
+	echo "The Powerline firmware is not saved yet and FRITZ!OS would be erased:"
+	echo "start the plc service (it extracts the firmware) and try again."
+	return 1
+}
+
+avm_fritzpowerline_pre_upgrade() {
+	local ubidev vol
+
+	CI_UBIPART="avm-ubi"
+	remove_oem_ubi_volume avm_filesys_0
+	remove_oem_ubi_volume avm_filesys_1
+	remove_oem_ubi_volume avm_update
+	ubidev=$(nand_find_ubi "$CI_UBIPART")
+	[ -n "$ubidev" ] || return 1
+	[ -n "$(nand_find_volume $ubidev plc)" ] && return 0
+
+	tar -C /tmp/plc -cf /tmp/plc.tar fw.nvm factory.pib || return 1
+	ubimkvol /dev/$ubidev -N plc -s 1MiB || return 1
+	vol=$(nand_find_volume $ubidev plc)
+	ubiupdatevol /dev/$vol /tmp/plc.tar
+}
+
 platform_check_image() {
-	return 0;
+	case "$(board_name)" in
+	avm,fritzpowerline-1240ax)
+		avm_fritzpowerline_check_image
+		;;
+	esac
 }
 
 platform_pre_upgrade() {
 	case "$(board_name)" in
 	avm,fritzbox-4050)
 		fritzbox_remove_oem_ubi_volumes
+		;;
+	avm,fritzpowerline-1240ax)
+		avm_fritzpowerline_pre_upgrade
 		;;
 	xiaomi,ax6000)
 		xiaomi_initramfs_prepare
@@ -196,6 +240,11 @@ platform_do_upgrade() {
 		CI_KERNPART="fit1"
 		nand_do_flash_file "$1" || nand_do_upgrade_failed
 		nand_do_upgrade_success
+		;;
+	avm,fritzpowerline-1240ax)
+		CI_UBIPART="avm-ubi"
+		CI_KERNPART="fit0"
+		nand_do_upgrade "$1"
 		;;
 	cmcc,mr3000d-ci|\
 	cmcc,pz-l8|\

@@ -1,0 +1,35 @@
+#!/bin/sh
+# Run by /etc/init.d/plc (procd): reset the QCA7500 and serve its boot
+# requests with plchost until it dies (procd then respawns us, which resets
+# the chip again).
+#
+# plchost binds a packet socket for ethertype 0x88E1 to one interface. On a
+# bridge port the bridge takes the frames before such a socket sees them, so
+# listen on the bridge when the plc port is enslaved to one.
+
+PLC_DIR=/tmp/plc
+RESET=/sys/class/gpio/plc-reset/value
+
+i=0
+while [ ! -d /sys/class/net/plc ] || [ "$(cat /sys/class/net/plc/operstate)" != up ]; do
+	i=$((i + 1))
+	[ $i -le 60 ] || { echo "plc-host: plc port not up" >&2; exit 1; }
+	sleep 1
+done
+
+ifname=plc
+[ -e /sys/class/net/plc/master ] && \
+	ifname=$(basename "$(readlink /sys/class/net/plc/master)")
+
+# A PIB the chip uploaded to the plchost that just died is not lost: plchost
+# truncates user.pib when it starts.
+/usr/libexec/plc-monitor save
+
+# Hold the chip in reset, release it once plchost listens. Double fork, so
+# the helper is not left a zombie of plchost.
+echo 1 > $RESET
+( ( sleep 1; echo 0 > $RESET ) & )
+
+exec plchost -i "$ifname" \
+	-N $PLC_DIR/fw.nvm -P $PLC_DIR/boot.pib \
+	-n $PLC_DIR/user.nvm -p $PLC_DIR/user.pib

@@ -22,6 +22,12 @@ ipq50xx_setup_interfaces()
 	glinet,gl-x2000)
 		ucidef_set_interfaces_lan_wan "lan" "wan"
 		;;
+	avm,fritzpowerline-1240ax)
+		ucidef_set_interfaces_lan_wan "lan1 lan2 plc" ""
+		# No MAC in flash the kernel can read: EVA passes stock's in /chosen
+		ucidef_set_interface_macaddr "lan" \
+			"$(tr -d '\0' < /proc/device-tree/chosen/maca 2>/dev/null)"
+		;;
 	avm,fritzbox-4050|\
 	cmcc,mr3000d-ci|\
 	cmcc,rax3000q|\

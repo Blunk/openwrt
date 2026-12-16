@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/dts-v1/;
+
+#include "ipq5018.dtsi"
+#include "ipq5018-ess.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+/*
+ * AVM FRITZ!Powerline 1240 AX (HW275, "maple_lowmem").
+ *
+ * Hardware worked out from the stock FRITZ!OS 08.51 device tree and EVA's
+ * boot environment (see fritz1240ax/NOTES.md), not from a wiki:
+ *   SoC       Qualcomm IPQ5018, 2x Cortex-A53, 256 MB RAM
+ *   Flash     128 MB SPI-NAND (Winbond W25N01GW on the QPIC)
+ *   Wi-Fi     IPQ5018 built-in 2.4 GHz only (ath11k); no 5 GHz chip
+ *   Ethernet  IPQ5018 gmac1 --SGMII--> QCA8337, LAN1/LAN2 on switch ports 3/2
+ *   Powerline QCA7500 on QCA8337 port 0 (RGMII), host-booted, reset GPIO 17
+ *   LEDs      GPIO 19 green / 28 red (status, verified on HW), 29 (plc-wlan), 13 (plc)
+ *   Button    GPIO 27, active low (Connect)
+ *   Console   blsp1_uart1, 115200 8n1
+ *
+ * Boot: the AVM boot loader (EVA) loads the kernel FIT from fit<N> (N =
+ * linux_fs_start; OpenWrt uses 0). It cannot read UBI: the root file
+ * system is UBI volume "rootfs" (squashfs, via ubiblock), the overlay
+ * volume rootfs_data. An EVA RAM boot (eva.bin) writes its kernel into fit0
+ * and boots it with the squashfs from the upload in RAM at 0x43000000,
+ * which the image's kernel arguments map as MTD "rootfs" (phram).
+ */
+
+/ {
+	model = "AVM FRITZ!Powerline 1240 AX";
+	compatible = "avm,fritzpowerline-1240ax", "qcom,ipq5018";
+
+	aliases {
+		serial0 = &blsp1_uart1;
+		ethernet1 = &gmac1;
+		led-boot = &led_power_green;
+		led-failsafe = &led_power_red;
+		led-running = &led_power_green;
+		led-upgrade = &led_power_red;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs-append = " coherent_pool=16M panic=0 ubi.mtd=avm-ubi";
+	};
+
+	/* EVA does not fill in the memory size */
+	memory@40000000 {
+		reg = <0x0 0x40000000 0x0 0x10000000>;
+	};
+
+	reserved-memory {
+		/*
+		 * EVA RAM boot: EVA loads the image's root file system here
+		 * and passes phram.phram=rootfs,0x43000000,... (stock:
+		 * mtdram=rootfs_ram,...). Not loaded on a flash boot.
+		 */
+		rootfs@43000000 {
+			reg = <0x0 0x43000000 0x0 0x1600000>;
+			no-map;
+		};
+	};
+
+	/*
+	 * QCA7500 reset, ACTIVE HIGH like the QCA8337 reset on GPIO 16 (stock:
+	 * reset-gpio of mdio1 ethernet-phy@8 = the PLC port). The chip has no
+	 * flash; it starts in reset and the plc service releases it once
+	 * plchost listens for the chip's boot request.
+	 */
+	gpio-export {
+		compatible = "gpio-export";
+
+		plc-reset {
+			gpio-export,name = "plc-reset";
+			gpio-export,output = <1>;
+			gpios = <&tlmm 17 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&button_pins>;
+		pinctrl-names = "default";
+
+		connect {
+			label = "connect";
+			gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_power_green: power-green {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&tlmm 19 GPIO_ACTIVE_HIGH>;
+		};
+
+		led_power_red: power-red {
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&tlmm 28 GPIO_ACTIVE_HIGH>;
+		};
+
+		plc-wlan {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WLAN;
+			gpios = <&tlmm 29 GPIO_ACTIVE_HIGH>;
+		};
+
+		plc {
+			color = <LED_COLOR_ID_GREEN>;
+			function = "plc";
+			gpios = <&tlmm 13 GPIO_ACTIVE_HIGH>;
+		};
+	};
+};
+
+&sleep_clk {
+	clock-frequency = <32000>;
+};
+
+&xo_board_clk {
+	clock-div = <4>;
+	clock-mult = <1>;
+};
+
+&blsp1_uart1 {
+	pinctrl-0 = <&serial_0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&crypto {
+	status = "okay";
+};
+
+&cryptobam {
+	status = "okay";
+};
+
+&prng {
+	status = "okay";
+};
+
+&qfprom {
+	status = "okay";
+};
+
+/*
+ * SPI-NAND on the QPIC: Winbond W25N01GW (stock urlader env: nand=0xEFBA21,
+ * stock pinctrl "qspi_nand_pins"). Layout from the urlader env mtd ranges.
+ * The boot loader (with EVA) and AVM's TFFS stay read-only. The UBI area is
+ * not called "ubi" (OpenWrt would auto-attach and expect its own layout);
+ * ubi.mtd= attaches it as ubi0 for rootfs_data.
+ */
+&qpic_bam {
+	status = "okay";
+};
+
+&qpic_nand {
+	pinctrl-0 = <&qpic_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	nand@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		nand-ecc-engine = <&qpic_nand>;
+		nand-bus-width = <8>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* AVM boot loader (EVA) + calibration records */
+			partition@0 {
+				label = "urlader";
+				reg = <0x0 0x540000>;
+				read-only;
+			};
+
+			/* AVM TFFS config store */
+			partition@540000 {
+				label = "nand-tffs";
+				reg = <0x540000 0x800000>;
+				read-only;
+			};
+
+			partition@d40000 {
+				label = "fit0";
+				reg = <0xd40000 0x700000>;
+			};
+
+			/* stock's second slot, unused */
+			partition@1440000 {
+				label = "fit1";
+				reg = <0x1440000 0x700000>;
+				read-only;
+			};
+
+			partition@1b40000 {
+				label = "avm-ubi";
+				reg = <0x1b40000 0x64c0000>;
+			};
+		};
+	};
+};
+
+/* IPQ5018 uniphy0 SGMII PCS, 25 MHz reference clock (as gl-b3000). */
+&uniphy0 {
+	status = "okay";
+
+	assigned-clocks = <&uniphy0 UNIPHY_CLK_REF>;
+	assigned-clock-rates = <UNIPHY_REFCLK_25MHZ>;
+};
+
+/*
+ * IPQ5018 gmac1 (stmmac) --SGMII--> QCA8337 (DSA CPU port 6).
+ *
+ * MAC addresses live in EVA's environment / TFFS (maca/macb), not in a
+ * smem "devinfo" partition like the Linksys boards, so there is no nvmem
+ * mac-address cell here; set it from user space for now (EVA maca =
+ * 00:7A:A4:... on the test unit).
+ *
+ * Fixed link, no PHY: the uniphy PCS forces the channel with in-band AN
+ * off (pcs-qca-uniphy uniphy_ch_forced()), matching AVM's stock firmware
+ * and the QCA8337 end (SerDes AN off), so both ends agree and frames pass.
+ */
+&gmac1 {
+	status = "okay";
+
+	phy-mode = "sgmii";
+
+	fixed-link {
+		speed = <1000>;
+		full-duplex;
+	};
+};
+
+/*
+ * The internal GE PHY (gmac0, ge_phy on mdio0:7) is not wired to a jack on
+ * this board (all user ports are behind the QCA8337), so mdio0 and gmac0 are
+ * left disabled. If it turns out to be needed, note that mdio0:7 hangs unless
+ * GCC_GEPHY_BCR is deasserted (stock and gl-b3000's bootloader do it, EVA
+ * does not); ge_phy would then need
+ *   resets = <&gcc GCC_GEPHY_BCR>, <&gcc GCC_GEPHY_MISC_ARES>;
+ */
+
+&mdio1 {
+	status = "okay";
+
+	pinctrl-0 = <&mdio1_pins>;
+	pinctrl-names = "default";
+	/* Stock: mdio@90000 phy-reset-gpio = GPIO 16 + 17, and GPIO 17 alone is the
+	 * reset of ethernet-phy@8 = QCA8337 port 0 = the QCA7500 PLC chip. So 17 is
+	 * the PLC reset (gpio-export "plc-reset" above) and 16 the QCA8337 reset,
+	 * which is done by qca8k on the switch node below. */
+
+	/* QCA8337 port 2 -> LAN2 */
+	qca8337_1: ethernet-phy@1 {
+		reg = <1>;
+	};
+
+	/* QCA8337 port 3 -> LAN1 */
+	qca8337_2: ethernet-phy@2 {
+		reg = <2>;
+	};
+
+	switch1: ethernet-switch@17 {
+		compatible = "qca,qca8337";
+		reg = <17>;
+		/* QCA8337 reset = GPIO 16, ACTIVE HIGH (verified on HW: driven high it
+		 * holds the switch in reset), pulsed by qca8k in its probe. */
+		reset-gpios = <&tlmm 16 GPIO_ACTIVE_HIGH>;
+		/* stock MAC_PWR_SEL 0x000aa545: RGMII0 (port 0, the PLC) at 1.8 V,
+		 * and PORT5_PAD 0: with qca8k's global RGMII RX delay there the
+		 * QCA7500 receives nothing (verified on HW) */
+		qca,mac-pwr-sel-rgmii0-1p8v;
+		qca,no-global-rgmii-rx-delay;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ethernet-ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/* QCA7500 Powerline chip, RGMII without a PHY. Stock
+			 * PORT0_PAD 0x07400000 = RGMII, TX delay 1 ns (qca8k's
+			 * default for rgmii-txid), forced 1000/full. */
+			ethernet-port@0 {
+				reg = <0>;
+				label = "plc";
+				phy-mode = "rgmii-txid";
+
+				fixed-link {
+					speed = <1000>;
+					full-duplex;
+				};
+			};
+
+			ethernet-port@2 {
+				reg = <2>;
+				label = "lan2";
+				phy-handle = <&qca8337_1>;
+			};
+
+			ethernet-port@3 {
+				reg = <3>;
+				label = "lan1";
+				phy-handle = <&qca8337_2>;
+			};
+
+			ethernet-port@6 {
+				reg = <6>;
+				label = "cpu";
+				phy-mode = "sgmii";
+				ethernet = <&gmac1>;
+				qca,sgmii-enable-pll;
+
+				/* Fixed-link, no in-band AN: qca8k keeps the PWS
+				 * SERDES_AEN_DIS bit set, as AVM's stock firmware
+				 * does (the SoC SGMII end is forced, without AN). */
+				fixed-link {
+					speed = <1000>;
+					full-duplex;
+				};
+			};
+		};
+	};
+};
+
+/* No 5 GHz chip: both PCIe controllers and QCN nodes stay disabled. */
+
+&q6v5_wcss {
+	firmware-name = "ath11k/IPQ5018/hw1.0/q6_fw.mdt",
+			"ath11k/IPQ5018/hw1.0/m3_fw.mdt";
+};
+
+&wifi {
+	qcom,rproc = <&q6v5_wcss>;
+	qcom,ath11k-calibration-variant = "AVM-FRITZPowerline-1240AX";
+	qcom,ath11k-fw-memory-mode = <1>;
+	status = "okay";
+};
+
+&tlmm {
+	button_pins: button-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	mdio1_pins: mdio-state {
+		mdc-pins {
+			pins = "gpio36";
+			function = "mdc";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+
+		mdio-pins {
+			pins = "gpio37";
+			function = "mdio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+	};
+
+	qpic_pins: qpic-state {
+		clock-pins {
+			pins = "gpio9";
+			function = "qspi_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		cs-pins {
+			pins = "gpio8";
+			function = "qspi_cs";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio4", "gpio5", "gpio6", "gpio7";
+			function = "qspi_data";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	serial_0_pins: uart0-state {
+		pins = "gpio20", "gpio21";
+		function = "blsp0_uart0";
+		bias-disable;
+	};
+};

@@ -1,0 +1,129 @@
+#!/bin/sh /etc/rc.common
+# Host-boots the QCA7500 Powerline chip of the AVM FRITZ!Powerline 1240 AX.
+#
+# The chip has no flash of its own: after reset its boot ROM asks the host
+# for firmware and parameters (VS_HOST_ACTION), which plchost serves. Both
+# come from the unit itself, not from this image: fw.nvm and the factory PIB
+# from UBI volume "plc" (written by sysupgrade from FRITZ!OS's file system,
+# which an EVA RAM boot still finds in the UBI), the PIB's MAC, DAK and NMK
+# from EVA's environment (/chosen). Once the chip has been paired (Connect
+# button), plc-monitor keeps its PIB in /etc/plc/paired.pib, which then takes
+# the factory PIB's place.
+
+START=60
+USE_PROCD=1
+
+PLC_DIR=/tmp/plc
+PAIRED=/etc/plc/paired.pib
+
+. /lib/functions.sh
+
+chosen() {
+	tr -d '\0' < /proc/device-tree/chosen/$1 2>/dev/null
+}
+
+# Get fw.nvm and factory.pib: from UBI volume plc, else out of FRITZ!OS's
+# squashfs in volume avm_filesys_<linux_fs_start>, the other slot as
+# fallback. Uses the UBI as attached at boot (ubi.mtd=avm-ubi); attaches it
+# itself only if it is not.
+plc_extract() {
+	local mtd ubi d attached= slot vol blk ret=1 mnt=$PLC_DIR/stock
+
+	mtd=$(find_mtd_index avm-ubi)
+	[ -n "$mtd" ] || { echo "plc: no avm-ubi partition" >&2; return 1; }
+
+	for d in /sys/class/ubi/ubi*; do
+		[ "$(cat $d/mtd_num 2>/dev/null)" = "$mtd" ] && ubi=${d##*/ubi} && attached=1
+	done
+	if [ -z "$attached" ]; then
+		ubi=9
+		ubiattach -m "$mtd" -d $ubi >/dev/null || return 1
+	fi
+	vol=$(ubinfo -d $ubi -N plc 2>/dev/null | \
+		sed -n 's/^Volume ID: *\([0-9]*\).*/\1/p')
+	if [ -n "$vol" ] && tar -C $PLC_DIR -xf /dev/ubi${ubi}_$vol fw.nvm factory.pib; then
+		[ -n "$attached" ] || ubidetach -d $ubi
+		return 0
+	fi
+
+	mkdir -p $mnt
+	slot=$(chosen linux_fs_start)
+	for slot in ${slot:-0} $((1 - ${slot:-0})); do
+		vol=$(ubinfo -d $ubi -N avm_filesys_$slot 2>/dev/null | \
+			sed -n 's/^Volume ID: *\([0-9]*\).*/\1/p')
+		[ -n "$vol" ] || continue
+		ubiblock -c /dev/ubi${ubi}_$vol || continue
+		blk=/dev/ubiblock${ubi}_$vol
+		if mount -t squashfs -o ro $blk $mnt; then
+			cp $mnt/usr/share/plc/fw.nvm $PLC_DIR/fw.nvm 2>/dev/null && \
+			cp $mnt/usr/share/plc/factorydefault-1.pib $PLC_DIR/factory.pib 2>/dev/null && \
+				ret=0
+			umount $mnt
+		fi
+		ubiblock -r /dev/ubi${ubi}_$vol
+		[ $ret = 0 ] && break
+	done
+
+	rmdir $mnt
+	[ -n "$attached" ] || ubidetach -d $ubi
+	return $ret
+}
+
+# The saved PIB of a paired chip if it is valid, else the factory PIB with
+# this unit's NMK; either way with this unit's MAC (usb_board_mac) and DAK
+# (plc_dak_nmk = "<DAK>-<NMK>", each as colon separated hex).
+plc_pib() {
+	local mac dak_nmk
+
+	mac=$(chosen usb_board_mac)
+	dak_nmk=$(chosen plc_dak_nmk)
+	[ -n "$mac" ] && [ -n "$dak_nmk" ] || { echo "plc: no MAC/DAK/NMK in /chosen" >&2; return 1; }
+
+	if [ -s $PAIRED ] && modpib -v $PAIRED >/dev/null 2>&1; then
+		cp $PAIRED $PLC_DIR/boot.pib && chmod 644 $PLC_DIR/boot.pib && \
+		modpib -M "$mac" -D "${dak_nmk%%-*}" $PLC_DIR/boot.pib && return 0
+		echo "plc: $PAIRED unusable, using the factory PIB" >&2
+	fi
+
+	cp $PLC_DIR/factory.pib $PLC_DIR/boot.pib && chmod 644 $PLC_DIR/boot.pib || return 1
+	modpib -M "$mac" -D "${dak_nmk%%-*}" -N "${dak_nmk#*-}" $PLC_DIR/boot.pib
+}
+
+start_service() {
+	case "$(board_name)" in
+	avm,fritzpowerline-1240ax) ;;
+	*) return 0 ;;
+	esac
+
+	mkdir -p $PLC_DIR
+	if [ ! -s $PLC_DIR/fw.nvm ] || [ ! -s $PLC_DIR/factory.pib ]; then
+		plc_extract || { echo "plc: firmware not found in the UBI" >&2; return 1; }
+	fi
+	# Keep a PIB upload from the chip's last run, then drop it: a stale
+	# user.pib must not reach the monitor while plchost serves boot.pib.
+	/usr/libexec/plc-monitor save
+	rm -f $PLC_DIR/user.pib $PLC_DIR/user.nvm $PLC_DIR/pairing
+	[ -s $PLC_DIR/boot.pib ] || plc_pib || return 1
+
+	procd_open_instance
+	procd_set_param command /usr/libexec/plc-host
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+
+	procd_open_instance monitor
+	procd_set_param command /usr/libexec/plc-monitor
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	[ -e /sys/class/gpio/plc-reset/value ] && echo 1 > /sys/class/gpio/plc-reset/value
+	[ -e /sys/class/leds/green:plc/trigger ] && {
+		echo none > /sys/class/leds/green:plc/trigger
+		echo 0 > /sys/class/leds/green:plc/brightness
+	}
+}
