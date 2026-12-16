@@ -1,4 +1,6 @@
 DEVICE_VARS += BOOT_SCRIPT
+DEVICE_VARS += AVM_FIT_PREFIX AVM_FIT_GU_VERSION AVM_FIT_DTB_LOADADDR
+DEVICE_VARS += AVM_FIT_ROOTFS_LOADADDR AVM_FIT_ROOTFS_SIZE
 
 define Build/mstc-header
 	$(eval version=$(word 1,$(1)))
@@ -33,6 +35,32 @@ define Device/cmcc_mr3000d-ci
 		ipq-wifi-cmcc_mr3000d-ci
 endef
 TARGET_DEVICES += cmcc_mr3000d-ci
+
+define Device/avm_fritzpowerline-1240ax
+	DEVICE_VENDOR := AVM
+	DEVICE_MODEL := FRITZ!Powerline 1240 AX
+	SOC := ipq5018
+	BLOCKSIZE := 128k
+	PAGESIZE := 2048
+	NAND_SIZE := 128m
+	KERNEL_NAME := Image
+	KERNEL_LOADADDR := 0x41200000
+	KERNEL := kernel-bin | lzma-no-dict -lc3 -lp0 -pb2 -d23 | \
+		avm-fit-kernel $$(KDIR)/image-$$(DEVICE_DTS).dtb
+	AVM_FIT_PREFIX := maple_lowmem_HW275
+	AVM_FIT_GU_VERSION := 0x21de1
+	AVM_FIT_DTB_LOADADDR := 0x44800000
+	AVM_FIT_ROOTFS_LOADADDR := 0x43000000
+	AVM_FIT_ROOTFS_SIZE := 0x1600000
+	IMAGES += eva.bin
+	IMAGE/eva.bin := avm-fit-eva
+	DEVICE_PACKAGES := ath11k-firmware-ipq5018 \
+		open-plc-utils \
+		open-plc-utils-modpib \
+		open-plc-utils-plchost \
+		open-plc-utils-plctool
+endef
+TARGET_DEVICES += avm_fritzpowerline-1240ax
 
 define Device/cmcc_pz-l8
 	$(call Device/FitImageLzma)

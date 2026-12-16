@@ -16,6 +16,12 @@ ipq50xx_setup_interfaces()
 	glinet,gl-b3000)
 		ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
 		;;
+	avm,fritzpowerline-1240ax)
+		ucidef_set_interfaces_lan_wan "lan1 lan2 plc" ""
+		# No MAC in flash the kernel can read: EVA passes stock's in /chosen
+		ucidef_set_interface_macaddr "lan" \
+			"$(tr -d '\0' < /proc/device-tree/chosen/maca 2>/dev/null)"
+		;;
 	cmcc,mr3000d-ci|\
 	cmcc,pz-l8|\
 	linksys,mx2000|\

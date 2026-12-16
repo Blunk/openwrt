@@ -6,9 +6,62 @@
 
 board=$(board_name)
 
+# AVM keeps the WLAN calibration as a zlib-compressed record in the urlader
+# partition, at one of the offsets EVA lists in chosen/wlan_dect_configs
+# (be32 cells). Record header: u8 version (2), u8 type (7 = WLAN), be16 length.
+# The inflated "ACAL" blob is a 0x2c byte header, the 128 KiB board image and
+# the 128 KiB calibration image. $1 selects the image: 0 board, 1 calibration.
+avm_ath11k_caldata() {
+	local img=$1
+	local mtd cfg off hdr len tmp=/tmp/avm-wlan-cal.$$
+
+	mtd=$(find_mtd_chardev urlader)
+	[ -n "$mtd" ] || caldata_die "no mtd device found for partition urlader"
+
+	for cfg in $(hexdump -v -e '4/1 "%02x" " "' /proc/device-tree/chosen/wlan_dect_configs); do
+		off=$((0x$cfg))
+		hdr=$(hexdump -v -s $off -n 4 -e '4/1 "%02x"' $mtd)
+		[ "${hdr:0:4}" = "0207" ] || continue
+		len=$((0x${hdr:4:4}))
+
+		# BusyBox has no zlib inflater: swap the 2 byte zlib header for a
+		# gzip header. gunzip then fails on the missing gzip trailer, but
+		# only after writing the complete data, which is checked below.
+		{
+			printf '\037\213\010\000\000\000\000\000\000\003'
+			dd if=$mtd bs=1 skip=$((off + 6)) count=$((len - 2)) 2>/dev/null
+		} | gunzip -c > $tmp 2>/dev/null
+
+		if [ "$(head -c 4 $tmp)" = "ACAL" ] && \
+		   [ $(wc -c < $tmp) -ge $((0x2c + 0x40000)) ]; then
+			caldata_from_file $tmp $((0x2c + img * 0x20000)) 0x20000
+			rm -f $tmp
+			return 0
+		fi
+	done
+
+	rm -f $tmp
+	caldata_die "no WLAN calibration record found in urlader"
+}
+
 case "$FIRMWARE" in
+"ath11k/IPQ5018/hw1.0/board.bin")
+	case "$board" in
+	avm,fritzpowerline-1240ax)
+		avm_ath11k_caldata 0
+		;;
+	*)
+		exit 1
+		;;
+	esac
+	;;
 "ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin")
 	case "$board" in
+	avm,fritzpowerline-1240ax)
+		avm_ath11k_caldata 1
+		ath11k_patch_mac $(macaddr_canonicalize $(tr -d '\0' < /proc/device-tree/chosen/macwlan)) 0
+		ath11k_set_macflag
+		;;
 	cmcc,mr3000d-ci)
 		caldata_extract "0:art" 0x1000 0x20000
 		wlan_mac=$(mtd_get_mac_binary 0:art 12)
