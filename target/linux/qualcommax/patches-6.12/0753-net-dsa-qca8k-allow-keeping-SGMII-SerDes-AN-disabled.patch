@@ -1,0 +1,50 @@
+From: FleetWRT <noreply@fleetwrt>
+Subject: [PATCH] net: dsa: qca8k: allow keeping SGMII SerDes AN disabled
+
+0751 forces SerDes auto-negotiation on for every SGMII port so fixed-link
+works on boards whose SoC end negotiates. On the AVM FRITZ!Powerline 1240
+AX (IPQ5018 + QCA8337) the IPQ5018 SGMII end is forced 1000 without
+in-band AN (qca-ssdk turns uniphy AN off for a forced port), as in AVM's
+stock firmware, which keeps PWS SERDES_AEN_DIS set. With AN on at only one
+end no frames pass. The per-port DT flag "qca,sgmii-disable-serdes-an"
+keeps SERDES_AEN_DIS set. Boards without it are unchanged.
+
+---
+--- a/drivers/net/dsa/qca/qca8k-8xxx.c
++++ b/drivers/net/dsa/qca/qca8k-8xxx.c
+@@ -1222,6 +1222,9 @@
+ 			if (of_property_read_bool(port_dn, "qca,sgmii-rxclk-falling-edge"))
+ 				priv->ports_config.sgmii_rx_clk_falling_edge = true;
+ 
++			if (of_property_read_bool(port_dn, "qca,sgmii-disable-serdes-an"))
++				priv->ports_config.sgmii_serdes_an_disable = true;
++
+ 			if (of_property_read_bool(port_dn, "qca,sgmii-enable-pll")) {
+ 				priv->ports_config.sgmii_enable_pll = true;
+ 
+@@ -1561,8 +1564,13 @@
+ 
+ 	/* Enable SerDes auto-negotiation always.
+ 	 * So fixed-link can work.
+-	 */
+-	ret = qca8k_rmw(priv, QCA8K_REG_PWS, QCA8K_PWS_SERDES_AEN_DIS, 0);
++	 * Unless the board asks to keep it off: some SoC SGMII ends are
++	 * forced without in-band AN (e.g. AVM FRITZ!Powerline 1240 AX), and
++	 * the link then passes no frames with AN enabled on this side.
++	 */
++	ret = qca8k_rmw(priv, QCA8K_REG_PWS, QCA8K_PWS_SERDES_AEN_DIS,
++			priv->ports_config.sgmii_serdes_an_disable ?
++			QCA8K_PWS_SERDES_AEN_DIS : 0);
+ 	if (ret)
+ 		return ret;
+ 
+--- a/drivers/net/dsa/qca/qca8k.h
++++ b/drivers/net/dsa/qca/qca8k.h
+@@ -411,6 +411,7 @@
+ 	bool sgmii_rx_clk_falling_edge;
+ 	bool sgmii_tx_clk_falling_edge;
+ 	bool sgmii_enable_pll;
++	bool sgmii_serdes_an_disable;
+ 	u8 rgmii_rx_delay[QCA8K_NUM_CPU_PORTS]; /* 0: CPU port0, 1: CPU port6 */
+ 	u8 rgmii_tx_delay[QCA8K_NUM_CPU_PORTS]; /* 0: CPU port0, 1: CPU port6 */
+ };
