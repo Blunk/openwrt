@@ -1,0 +1,49 @@
+From: FleetWRT <noreply@fleetwrt>
+Subject: [PATCH] adpt: mp: turn uniphy SerDes AN off for a forced SGMII port
+
+On IPQ5018 (MP) the uniphy channel 0 leaves the GCC port reset in
+adpt_mp_uniphy_mode_configure() with in-band auto-negotiation enabled
+(IO_4 default 0x844), also when port 2 is configured with a forced speed.
+If the link partner does not negotiate, e.g. a QCA8337 with SerDes AN
+disabled as on the AVM FRITZ!Powerline 1240 AX (AVM's stock firmware does
+this), no data passes in either direction although both ends report link.
+
+For a forced port, clear mr_an_enable and restart the channel adapter.
+Verified on the 1240 AX by doing the same through /dev/mem: IO_4 0x844 ->
+0x804 and traffic flows.
+
+---
+--- a/src/adpt/mp/adpt_mp_uniphy.c
++++ b/src/adpt/mp/adpt_mp_uniphy.c
+@@ -381,6 +381,31 @@
+ 		ssdk_mp_raw_clock_set(index + 1, UNIPHY_TX, clock);
+ 	}
+ 
++	/* A forced SGMII port talks to a link partner without in-band
++	 * auto-negotiation (e.g. a QCA8337 with SerDes AN disabled, as on the
++	 * AVM FRITZ!Powerline 1240 AX). The channel comes out of the GCC port
++	 * reset above with AN enabled (IO_4 default 0x844), and with AN on
++	 * only at this end no data passes in either direction. Turn AN off
++	 * and restart the channel adapter.
++	 */
++	if ((mode == PORT_WRAPPER_SGMII_CHANNEL0) &&
++	    hsl_port_feature_get(dev_id, SSDK_PHYSICAL_PORT2, PHY_F_FORCE)) {
++		union uniphy_channel0_input_output_4_u io4;
++
++		memset(&io4, 0, sizeof(io4));
++		rv = hppe_uniphy_channel0_input_output_4_get(dev_id, index, &io4);
++		SW_RTN_ON_ERROR (rv);
++		io4.bf.newaddedfromhere_ch0_mr_an_enable_25m = 0;
++		io4.bf.newaddedfromhere_ch0_adp_sw_rstn = 0;
++		rv = hppe_uniphy_channel0_input_output_4_set(dev_id, index, &io4);
++		SW_RTN_ON_ERROR (rv);
++		io4.bf.newaddedfromhere_ch0_adp_sw_rstn = 1;
++		rv = hppe_uniphy_channel0_input_output_4_set(dev_id, index, &io4);
++		SW_RTN_ON_ERROR (rv);
++		SSDK_INFO("uniphy %d: forced port, SerDes AN off (io4 0x%x)\n",
++			index, io4.val);
++	}
++
+ 	if (mode == PORT_WRAPPER_SGMII_CHANNEL0) {
+ 		SSDK_DEBUG("mp uniphy %d sgmii configuration is done!\n", index);
+ 	} else {
