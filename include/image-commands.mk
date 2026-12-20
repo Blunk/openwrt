@@ -259,6 +259,30 @@ define Build/append-uImage-fakehdr
 	cat $@.fakehdr >> $@
 endef
 
+# AVM FIT container for EVA (FRITZ!OS 8 boot loader): kernel and device tree,
+# both lzma compressed with the parameters EVA decodes (lc3 lp0 pb2).
+# $(1): device tree blob
+define Build/avm-fit-kernel
+	$(STAGING_DIR_HOST)/bin/lzma e $(1) $@.dtb -lc3 -lp0 -pb2 -d23
+	$(TOPDIR)/scripts/avm-fit.py kernel \
+		--prefix $(AVM_FIT_PREFIX) --gu-version $(AVM_FIT_GU_VERSION) \
+		--load $(KERNEL_LOADADDR) --kernel $@ \
+		--dtb-load $(AVM_FIT_DTB_LOADADDR) --dtb $@.dtb \
+		-o $@.new
+	@mv $@.new $@
+	@rm -f $@.dtb
+endef
+
+# EVA RAM image: the kernel container next to the root file system
+define Build/avm-fit-eva
+	$(TOPDIR)/scripts/avm-fit.py eva \
+		--prefix $(AVM_FIT_PREFIX) --gu-version $(AVM_FIT_GU_VERSION) \
+		--load $(KERNEL_LOADADDR) --kernel $(IMAGE_KERNEL) \
+		--rootfs-load $(AVM_FIT_ROOTFS_LOADADDR) \
+		--rootfs-size $(AVM_FIT_ROOTFS_SIZE) --rootfs $(IMAGE_ROOTFS) \
+		-o $@
+endef
+
 define Build/buffalo-dhp-image
 	$(STAGING_DIR_HOST)/bin/mkdhpimg $@ $@.new
 	mv $@.new $@
