@@ -121,10 +121,7 @@ define Device/avm_fritzpowerline-1240ax
 		fit-avm lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb.lzma with-initrd | \
 		avm-header | avm-container | avm-header
 	DEVICE_PACKAGES := ath11k-firmware-ipq5018 \
-		open-plc-utils \
-		open-plc-utils-modpib \
-		open-plc-utils-plchost \
-		open-plc-utils-plctool
+		fritz-plc
 endef
 TARGET_DEVICES += avm_fritzpowerline-1240ax
 

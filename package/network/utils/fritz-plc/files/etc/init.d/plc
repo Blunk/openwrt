@@ -90,11 +90,6 @@ plc_pib() {
 }
 
 start_service() {
-	case "$(board_name)" in
-	avm,fritzpowerline-1240ax) ;;
-	*) return 0 ;;
-	esac
-
 	mkdir -p $PLC_DIR
 	if [ ! -s $PLC_DIR/fw.nvm ] || [ ! -s $PLC_DIR/factory.pib ]; then
 		plc_extract || { echo "plc: firmware not found in the UBI" >&2; return 1; }

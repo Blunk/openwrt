@@ -1,0 +1,6 @@
+#!/bin/sh
+# A short press (< 3 s) of the Connect button starts Powerline push-button
+# pairing, as on stock FRITZ!OS.
+
+[ "$ACTION" = released ] && [ "$SEEN" -lt 3 ] || exit 1
+/usr/libexec/plc-monitor connect
