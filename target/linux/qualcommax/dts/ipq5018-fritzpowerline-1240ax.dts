@@ -25,9 +25,8 @@
  * Boot: the AVM boot loader (EVA) loads the kernel FIT from fit<N> (N =
  * linux_fs_start; OpenWrt uses 0). It cannot read UBI: the root file
  * system is UBI volume "rootfs" (squashfs, via ubiblock), the overlay
- * volume rootfs_data. An EVA RAM boot (eva.bin) writes its kernel into fit0
- * and boots it with the squashfs from the upload in RAM at 0x43000000,
- * which the image's kernel arguments map as MTD "rootfs" (phram).
+ * volume rootfs_data. For a fresh install EVA RAM-boots the OpenWrt
+ * initramfs recovery image, from which sysupgrade then writes NAND.
  */
 
 / {
@@ -51,18 +50,6 @@
 	/* EVA does not fill in the memory size */
 	memory@40000000 {
 		reg = <0x0 0x40000000 0x0 0x10000000>;
-	};
-
-	reserved-memory {
-		/*
-		 * EVA RAM boot: EVA loads the image's root file system here
-		 * and passes phram.phram=rootfs,0x43000000,... (stock:
-		 * mtdram=rootfs_ram,...). Not loaded on a flash boot.
-		 */
-		rootfs@43000000 {
-			reg = <0x0 0x43000000 0x0 0x1600000>;
-			no-map;
-		};
 	};
 
 	/*

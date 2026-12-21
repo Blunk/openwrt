@@ -1,7 +1,5 @@
 DTS_DIR := $(DTS_DIR)/qcom
 DEVICE_VARS += AVM_CONTAINER_CONFIG BOOT_SCRIPT MERCUSYS_SUPPORT_STRING
-DEVICE_VARS += AVM_FIT_PREFIX AVM_FIT_GU_VERSION AVM_FIT_DTB_LOADADDR
-DEVICE_VARS += AVM_FIT_ROOTFS_LOADADDR AVM_FIT_ROOTFS_SIZE
 
 define Build/fit-avm
 	$(call Build/fit-its,$(1))
@@ -97,23 +95,31 @@ endef
 TARGET_DEVICES += cmcc_mr3000d-ci
 
 define Device/avm_fritzpowerline-1240ax
+	$(call Device/FitImageLzma)
+	$(call Device/UbiFit)
 	DEVICE_VENDOR := AVM
 	DEVICE_MODEL := FRITZ!Powerline 1240 AX
+	DEVICE_DTS_CONFIG := maple_lowmem_HW275_config_0
+	AVM_CONTAINER_CONFIG := maple_lowmem_HW275_config_1
+	DEVICE_DTS_LOADADDR := 0x44800000
 	SOC := ipq5018
 	BLOCKSIZE := 128k
 	PAGESIZE := 2048
 	NAND_SIZE := 128m
-	KERNEL_NAME := Image
 	KERNEL_LOADADDR := 0x41200000
-	KERNEL := kernel-bin | lzma-no-dict -lc3 -lp0 -pb2 -d23 | \
-		avm-fit-kernel $$(KDIR)/image-$$(DEVICE_DTS).dtb
-	AVM_FIT_PREFIX := maple_lowmem_HW275
-	AVM_FIT_GU_VERSION := 0x21de1
-	AVM_FIT_DTB_LOADADDR := 0x44800000
-	AVM_FIT_ROOTFS_LOADADDR := 0x43000000
-	AVM_FIT_ROOTFS_SIZE := 0x1600000
-	IMAGES += eva.bin
-	IMAGE/eva.bin := avm-fit-eva
+	KERNEL_SIZE := 7168k
+	# Kernel FIT wrapped in an AVM FIT container for EVA, written to "fit0".
+	# Built with the shared fit-avm pipeline (mkimage + the EVA property-order
+	# fixups), as the FRITZ!Box 4050. The kernel keeps AVM's lzma parameters
+	# (lc3 lp0 pb2), which EVA's decoder expects; fit-avm lzma-compresses the
+	# DTB with the same lc/lp/pb.
+	KERNEL = kernel-bin | lzma-no-dict -lc3 -lp0 -pb2 -d23 | \
+		fit-avm lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb.lzma | \
+		avm-header | check-size $$(KERNEL_SIZE)
+	# EVA RAM-boot recovery image (OpenWrt initramfs), as the FRITZ!Box 4050.
+	KERNEL_INITRAMFS = kernel-bin | lzma-no-dict -lc3 -lp0 -pb2 -d23 | \
+		fit-avm lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb.lzma with-initrd | \
+		avm-header | avm-container | avm-header
 	DEVICE_PACKAGES := ath11k-firmware-ipq5018 \
 		open-plc-utils \
 		open-plc-utils-modpib \
