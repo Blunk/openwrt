@@ -17,7 +17,7 @@ define Package/fritz-plc
   SECTION:=net
   CATEGORY:=Network
   TITLE:=AVM FRITZ!Powerline QCA7500 host-boot
-  DEPENDS:=+open-plc-utils-plchost +open-plc-utils-modpib +open-plc-utils-plctool
+  DEPENDS:=+open-plc-utils +open-plc-utils-plchost +open-plc-utils-modpib +open-plc-utils-plctool
   PKGARCH:=all
 endef
 
