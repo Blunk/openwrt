@@ -26,6 +26,25 @@ unchanged.
 
 Signed-off-by: FleetWRT <noreply@makeclean.org>
 ---
+--- a/Documentation/devicetree/bindings/net/dsa/qca8k.yaml
++++ b/Documentation/devicetree/bindings/net/dsa/qca8k.yaml
+@@ -71,8 +71,16 @@
+   qca,mac-pwr-sel-rgmii1-1p8v:
+     $ref: /schemas/types.yaml#/definitions/flag
+     description:
+       Set the MAC5/6 RGMII interface to 1.8V in the MAC_PWR_SEL register.
+
++  qca,no-global-rgmii-rx-delay:
++    $ref: /schemas/types.yaml#/definitions/flag
++    description:
++      On the QCA8337 the driver enables the RGMII receive-clock delay for
++      every port at once, via the PORT5_PAD_CTRL register, when an RGMII CPU
++      port is configured. Set this flag on boards where a device wired to an
++      RGMII port cannot tolerate that delay, to leave PORT5_PAD_CTRL clear.
++
+   mdio:
+     $ref: /schemas/net/mdio.yaml#
+     unevaluatedProperties: false
 --- a/drivers/net/dsa/qca/qca8k-8xxx.c
 +++ b/drivers/net/dsa/qca/qca8k-8xxx.c
 @@ -1360,7 +1360,20 @@
