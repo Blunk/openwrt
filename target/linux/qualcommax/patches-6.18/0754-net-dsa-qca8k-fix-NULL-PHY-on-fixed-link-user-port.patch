@@ -1,0 +1,25 @@
+From: FleetWRT <noreply@fleetwrt>
+Subject: [PATCH] net: dsa: qca8k: do not dereference a NULL PHY on a fixed-link user port
+
+qca8k_port_enable() passes the user port's phy_device to
+phy_support_asym_pause() without checking it. A fixed-link user port - for
+example an RGMII port wired to a chip with no MDIO-visible PHY - has no
+phy_device, so bringing such a port up dereferences a NULL pointer and
+oopses. Only call phy_support_asym_pause() when the port has a PHY.
+
+Signed-off-by: FleetWRT <noreply@makeclean.org>
+---
+--- a/drivers/net/dsa/qca/qca8k-common.c
++++ b/drivers/net/dsa/qca/qca8k-common.c
+@@ -784,7 +784,10 @@
+ 	qca8k_port_set_status(priv, port, 1);
+ 	priv->port_enabled_map |= BIT(port);
+
+-	if (dsa_is_user_port(ds, port))
++	/* A fixed-link user port (e.g. an RGMII port 0 to a chip without
++	 * MDIO-visible PHY) has no phy_device.
++	 */
++	if (dsa_is_user_port(ds, port) && phy)
+ 		phy_support_asym_pause(phy);
+
+ 	return 0;

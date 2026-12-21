@@ -5,9 +5,6 @@ Fixes for a QCA8337 with a fixed-link RGMII user port 0 next to the SGMII
 CPU port 6, as on the AVM FRITZ!Powerline 1240 AX (QCA7500 Powerline chip
 on port 0, IPQ5018 on port 6):
 
-- qca8k_port_enable() passed the user port's phy_device to
-  phy_support_asym_pause() unchecked. A fixed-link user port has none:
-  bringing it up oopsed on a NULL pointer.
 - On QCA8337, PORT0_PAD also holds port 6's SGMII bits (force mode, clock
   edges), set by qca8k_pcs_config(). The RGMII mac_config of port 0
   overwrote the whole register; keep those bits on QCA8337.
@@ -21,9 +18,13 @@ The RGMII0 1.8 V pad setting (AVM's stock firmware uses MAC_PWR_SEL
 0x000aa545) comes from the generic "qca,mac-pwr-sel-rgmii0-1p8v"
 switch-node property instead of a dedicated flag.
 
+The NULL-PHY crash on a fixed-link user port is fixed by a separate,
+generic patch.
+
 Boards without a PHY-less user port or an RGMII port 0 on a QCA8337 are
 unchanged.
 
+Signed-off-by: FleetWRT <noreply@makeclean.org>
 ---
 --- a/drivers/net/dsa/qca/qca8k-8xxx.c
 +++ b/drivers/net/dsa/qca/qca8k-8xxx.c
@@ -46,7 +47,7 @@ unchanged.
 +		} else {
 +			qca8k_write(priv, reg, QCA8K_PORT_PAD_RGMII_EN);
 +		}
- 
+
  		/* Configure rgmii delay */
  		qca8k_mac_config_setup_internal_delay(priv, cpu_port_index, reg);
 @@ -1368,8 +1381,13 @@
@@ -64,17 +65,3 @@ unchanged.
  			qca8k_write(priv, QCA8K_REG_PORT5_PAD_CTRL,
  				    QCA8K_PORT_PAD_RGMII_RX_DELAY_EN);
  		break;
---- a/drivers/net/dsa/qca/qca8k-common.c
-+++ b/drivers/net/dsa/qca/qca8k-common.c
-@@ -784,7 +784,10 @@
- 	qca8k_port_set_status(priv, port, 1);
- 	priv->port_enabled_map |= BIT(port);
- 
--	if (dsa_is_user_port(ds, port))
-+	/* A fixed-link user port (e.g. an RGMII port 0 to a chip without
-+	 * MDIO-visible PHY) has no phy_device.
-+	 */
-+	if (dsa_is_user_port(ds, port) && phy)
- 		phy_support_asym_pause(phy);
- 
- 	return 0;
