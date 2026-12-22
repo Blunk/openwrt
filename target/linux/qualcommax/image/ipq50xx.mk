@@ -1,5 +1,7 @@
 DTS_DIR := $(DTS_DIR)/qcom
 DEVICE_VARS += AVM_CONTAINER_CONFIG BOOT_SCRIPT MERCUSYS_SUPPORT_STRING
+DEVICE_VARS += AVM_FIT_PREFIX AVM_FIT_GU_VERSION AVM_FIT_DTB_LOADADDR
+DEVICE_VARS += AVM_FIT_ROOTFS_LOADADDR AVM_FIT_ROOTFS_SIZE
 
 define Build/fit-avm
 	$(call Build/fit-its,$(1))
@@ -99,27 +101,31 @@ define Device/avm_fritzpowerline-1240ax
 	$(call Device/UbiFit)
 	DEVICE_VENDOR := AVM
 	DEVICE_MODEL := FRITZ!Powerline 1240 AX
-	DEVICE_DTS_CONFIG := maple_lowmem_HW275_config_0
-	AVM_CONTAINER_CONFIG := maple_lowmem_HW275_config_1
-	DEVICE_DTS_LOADADDR := 0x44800000
 	SOC := ipq5018
 	BLOCKSIZE := 128k
 	PAGESIZE := 2048
 	NAND_SIZE := 128m
 	KERNEL_LOADADDR := 0x41200000
 	KERNEL_SIZE := 7168k
-	# Kernel FIT wrapped in an AVM FIT container for EVA, written to "fit0".
-	# Built with the shared fit-avm pipeline (mkimage + the EVA property-order
-	# fixups), as the FRITZ!Box 4050. The kernel keeps AVM's lzma parameters
-	# (lc3 lp0 pb2), which EVA's decoder expects; fit-avm lzma-compresses the
-	# DTB with the same lc/lp/pb.
+	AVM_FIT_PREFIX := maple_lowmem_HW275
+	AVM_FIT_GU_VERSION := 0x21de1
+	AVM_FIT_DTB_LOADADDR := 0x44800000
+	AVM_FIT_ROOTFS_LOADADDR := 0x43000000
+	AVM_FIT_ROOTFS_SIZE := 0x1600000
+	# Kernel FIT in an AVM FIT container for EVA, written to the "fit0" kernel
+	# partition. Built with avm-fit.py, not the shared fit-avm/avm-container:
+	# EVA boots the kernel from fit0 (it cannot read UBI), and the recovery
+	# image below needs the kernel container next to a separate root file
+	# system - a shape the shared avm-container cannot express. AVM's lzma
+	# parameters (lc3 lp0 pb2) are what EVA's decoder expects.
 	KERNEL = kernel-bin | lzma-no-dict -lc3 -lp0 -pb2 -d23 | \
-		fit-avm lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb.lzma | \
-		avm-header | check-size $$(KERNEL_SIZE)
-	# EVA RAM-boot recovery image (OpenWrt initramfs), as the FRITZ!Box 4050.
-	KERNEL_INITRAMFS = kernel-bin | lzma-no-dict -lc3 -lp0 -pb2 -d23 | \
-		fit-avm lzma $$(KDIR)/image-$$(DEVICE_DTS).dtb.lzma with-initrd | \
-		avm-header | avm-container | avm-header
+		avm-fit-kernel $$(KDIR)/image-$$(DEVICE_DTS).dtb
+	# EVA RAM-boot recovery: a small kernel plus a separate squashfs that EVA
+	# loads to RAM and the kernel maps as phram MTD "rootfs". A full initramfs
+	# recovery would exceed EVA's ~16 MiB kernel-decompression limit on this
+	# device (HW275), so it is not used.
+	IMAGES += eva.bin
+	IMAGE/eva.bin := avm-fit-eva
 	DEVICE_PACKAGES := ath11k-firmware-ipq5018 \
 		fritz-plc
 endef
