@@ -1,0 +1,131 @@
+====== AVM FRITZ!Powerline 1240 AX ======
+
+The **AVM FRITZ!Powerline 1240 AX** is a powerline adapter with a built-in
+Wi-Fi 6 (2.4 GHz) access point and a two-port Gigabit switch, based on the
+Qualcomm IPQ5018 platform.
+
+<WRAP center round important 80%>
+Support for this device is **not yet in mainline OpenWrt**; it comes from an
+out-of-tree port. The information below reflects that work.
+</WRAP>
+
+===== Supported Versions =====
+
+^ Hardware revision ^ OpenWrt board name            ^ Stock firmware ^
+| HW275 ("maple_lowmem") | ''avm,fritzpowerline-1240ax'' | FRITZ!OS 08.51 |
+
+===== Hardware Specifications =====
+
+^ Function      ^ Component ^
+| SoC           | Qualcomm IPQ5018 (2× ARM Cortex-A53) |
+| RAM           | 256 MB |
+| Flash         | 128 MB SPI-NAND (Winbond W25N01GW, on the QPIC) |
+| Wireless      | Qualcomm IPQ5018 built-in, 2.4 GHz 802.11ax (Wi-Fi 6), 2×2, ''ath11k''. **No 5 GHz radio** |
+| Ethernet      | 2× 10/100/1000 Mbit/s (LAN1, LAN2) via a QCA8337 switch |
+| Switch        | Qualcomm QCA8337 (IPQ5018 gmac1 ↔ QCA8337 over SGMII) |
+| Powerline     | Qualcomm QCA7500 (HomePlug AV2 MIMO), on QCA8337 port 0 over RGMII, host-booted |
+| Buttons       | 1× "Connect" (pairing / WPS) |
+| LEDs          | Power (green + red), Powerline-WLAN, Powerline |
+| Power         | Mains (wall-plug) |
+| Serial / UART | Yes, 115200 8N1 (''blsp1_uart1'') |
+| Bootloader    | AVM EVA |
+
+==== Network layout ====
+
+The two Ethernet ports and the powerline link are bridged together into the
+''lan'' network by default; there is no WAN port. The powerline connection
+appears as a bridge port named ''plc''.
+
+==== Wi-Fi ====
+
+The device has a single-band 2.4 GHz 802.11ax radio (''ath11k'', IPQ5018
+built-in). There is no 5 GHz chip.
+
+Unlike most IPQ5018 boards, the Wi-Fi **board data and calibration are not in a
+standard ''ART'' partition**. AVM stores them as a compressed record in the
+''urlader'' partition; OpenWrt reads and decompresses them at runtime (via a
+board-specific ''hotplug.d/firmware'' script) to produce the ''board.bin'' and
+''cal-ahb-c000000.wifi.bin'' that ''ath11k'' needs.
+
+==== Powerline (QCA7500) ====
+
+The QCA7500 powerline chip has no own flash and is **host-booted** by a ''plc''
+service using ''open-plc-utils'' (''plchost''). Its firmware (''fw.nvm'') and
+factory PIB are taken from the stock FRITZ!OS file system into a dedicated UBI
+volume ''plc'' during the first OpenWrt install, so **no AVM firmware file is
+shipped** by OpenWrt.
+
+A short press of the **Connect** button starts HomePlug AV push-button pairing.
+
+==== MAC addresses ====
+
+There is no MAC address in flash that the kernel can read as an nvmem cell. The
+addresses are taken from EVA's environment, which the bootloader passes in the
+device tree ''/chosen'' node:
+
+^ Interface ^ Source (''/chosen'')  ^
+| LAN       | ''maca''   |
+| Wi-Fi     | ''macwlan'' |
+
+===== Flash Layout =====
+
+128 MB SPI-NAND, 128 KiB erase blocks:
+
+^ Name       ^ Offset     ^ Size       ^ Description ^
+| urlader    | 0x0000000  | 0x0540000  | AVM boot loader (EVA) + factory / calibration records (read-only) |
+| nand-tffs  | 0x0540000  | 0x0800000  | AVM TFFS config store (read-only) |
+| fit0       | 0x0d40000  | 0x0700000  | Kernel (OpenWrt AVM-FIT image) |
+| fit1       | 0x1440000  | 0x0700000  | Stock's second kernel slot (unused, read-only) |
+| avm-ubi    | 0x1b40000  | 0x64c0000  | UBI: ''rootfs'' (squashfs), ''rootfs_data'' (overlay), ''plc'' |
+
+EVA loads the kernel FIT from ''fit0''; it cannot read UBI, so the root file
+system lives in the UBI as the ''rootfs''/''rootfs_data'' volumes.
+
+===== Installation =====
+
+<WRAP center round info 80%>
+The first installation **erases FRITZ!OS**. EVA (the AVM boot loader) and the
+''nand-tffs'' store are kept read-only, so the device can always be recovered.
+</WRAP>
+
+Installation is done from EVA's network recovery: the device RAM-boots an
+OpenWrt recovery image, from which a normal ''sysupgrade'' writes OpenWrt to
+flash.
+
+**You need:**
+  * the OpenWrt images: ''...-avm_fritzpowerline-1240ax-squashfs-eva.bin'' and ''...-avm_fritzpowerline-1240ax-squashfs-sysupgrade.bin''
+  * the ''scripts/flashing/eva_ramboot.py'' helper from the OpenWrt tree
+  * a wired Ethernet connection
+
+**Steps:**
+
+  - Give your PC a static address in EVA's network, e.g. ''192.168.178.2/24''.
+  - Connect your PC to a LAN port and power the device on. For a few seconds after power-on, EVA is reachable at **192.168.178.1**.
+  - RAM-boot the recovery image during that window: <code>./scripts/flashing/eva_ramboot.py \
+    --ram-base 0x40000000 --ram-size 0x10000000 \
+    192.168.178.1 openwrt-...-avm_fritzpowerline-1240ax-squashfs-eva.bin</code>
+  - The device now runs OpenWrt **from RAM** (nothing written yet). It comes up on ''192.168.1.1''; reach it via SSH or LuCI.
+  - Copy the sysupgrade image to the device and flash it permanently. For the **first** install, ''-n'' is required (it clears the FRITZ!OS volumes and moves the powerline firmware into the ''plc'' UBI volume): <code>sysupgrade -n openwrt-...-avm_fritzpowerline-1240ax-squashfs-sysupgrade.bin</code>
+  - After it reboots, OpenWrt is installed to flash.
+
+==== Upgrading ====
+
+Use a normal ''sysupgrade'' (**without** ''-n'') for later upgrades to keep your
+configuration. Always flash a matching image: the kernel (''fit0'') and the root
+file system are updated together, so do not mix a kernel from one build with a
+root file system from another.
+
+==== Recovery ====
+
+To recover, RAM-boot the ''...-squashfs-eva.bin'' image from EVA again (as in the
+installation steps). EVA itself is never overwritten.
+
+===== Serial Console =====
+
+Settings: **115200, 8N1**. The console is on the SoC's ''blsp1_uart1''. (Pad
+locations on the PCB are not documented here — identify TX/RX/GND before
+connecting; the device is mains-powered, so isolate appropriately.)
+
+===== Notes =====
+
+  * Kernel ''fit0'' and the UBI root file system must come from the same build. A kernel/rootfs version mismatch will still boot (Ethernet and powerline drivers are built into the kernel) but Wi-Fi will not come up, because ''ath11k'' is a loadable module and ''/lib/modules/<kernel>'' will not match.
