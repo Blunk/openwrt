@@ -52,6 +52,27 @@
 		reg = <0x0 0x40000000 0x0 0x10000000>;
 	};
 
+	reserved-memory {
+		/*
+		 * ramoops: keep the kernel log across the hardware-watchdog
+		 * reset, to catch the recurring D-state stall (load climbs to
+		 * ~10 at 0% CPU, ping-only, then the watchdog resets the box;
+		 * see fritz1240ax/NOTES.md). High RAM, clear of the kernel
+		 * (loaded at 0x41200000) and of EVA's low-memory FIT staging,
+		 * and of the SoC reserved regions; the warm watchdog reset
+		 * preserves DRAM. After a reset read the blocked-task
+		 * backtrace from /sys/fs/pstore/console-ramoops-0.
+		 */
+		ramoops@4d000000 {
+			compatible = "ramoops";
+			reg = <0x0 0x4d000000 0x0 0x80000>;
+			console-size = <0x20000>;
+			record-size = <0x8000>;
+			ftrace-size = <0x8000>;
+			pmsg-size = <0x8000>;
+		};
+	};
+
 	/*
 	 * QCA7500 reset, ACTIVE HIGH like the QCA8337 reset on GPIO 16 (stock:
 	 * reset-gpio of mdio1 ethernet-phy@8 = the PLC port). The chip has no
