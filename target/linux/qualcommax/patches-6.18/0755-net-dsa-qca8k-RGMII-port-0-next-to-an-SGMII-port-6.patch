@@ -1,0 +1,86 @@
+From: FleetWRT <noreply@fleetwrt>
+Subject: [PATCH] net: dsa: qca8k: RGMII port 0 next to an SGMII port 6
+
+Fixes for a QCA8337 with a fixed-link RGMII user port 0 next to the SGMII
+CPU port 6, as on the AVM FRITZ!Powerline 1240 AX (QCA7500 Powerline chip
+on port 0, IPQ5018 on port 6):
+
+- On QCA8337, PORT0_PAD also holds port 6's SGMII bits (force mode, clock
+  edges), set by qca8k_pcs_config(). The RGMII mac_config of port 0
+  overwrote the whole register; keep those bits on QCA8337.
+- The RGMII mac_config sets PORT5_PAD_CTRL RGMII_RX_DELAY_EN on QCA8337
+  ("rx delay for all ports"). On the 1240 AX the QCA7500 then receives
+  none of the frames the switch sends it; AVM's stock firmware keeps
+  PORT5_PAD_CTRL at 0. The switch node flag "qca,no-global-rgmii-rx-delay"
+  skips that write.
+
+The RGMII0 1.8 V pad setting (AVM's stock firmware uses MAC_PWR_SEL
+0x000aa545) comes from the generic "qca,mac-pwr-sel-rgmii0-1p8v"
+switch-node property instead of a dedicated flag.
+
+The NULL-PHY crash on a fixed-link user port is fixed by a separate,
+generic patch.
+
+Boards without a PHY-less user port or an RGMII port 0 on a QCA8337 are
+unchanged.
+
+Signed-off-by: FleetWRT <noreply@makeclean.org>
+---
+--- a/Documentation/devicetree/bindings/net/dsa/qca8k.yaml
++++ b/Documentation/devicetree/bindings/net/dsa/qca8k.yaml
+@@ -71,8 +71,16 @@
+   qca,mac-pwr-sel-rgmii1-1p8v:
+     $ref: /schemas/types.yaml#/definitions/flag
+     description:
+       Set the MAC5/6 RGMII interface to 1.8V in the MAC_PWR_SEL register.
+
++  qca,no-global-rgmii-rx-delay:
++    $ref: /schemas/types.yaml#/definitions/flag
++    description:
++      On the QCA8337 the driver enables the RGMII receive-clock delay for
++      every port at once, via the PORT5_PAD_CTRL register, when an RGMII CPU
++      port is configured. Set this flag on boards where a device wired to an
++      RGMII port cannot tolerate that delay, to leave PORT5_PAD_CTRL clear.
++
+   mdio:
+     $ref: /schemas/net/mdio.yaml#
+     unevaluatedProperties: false
+--- a/drivers/net/dsa/qca/qca8k-8xxx.c
++++ b/drivers/net/dsa/qca/qca8k-8xxx.c
+@@ -1360,7 +1360,20 @@
+ 	case PHY_INTERFACE_MODE_RGMII_ID:
+ 	case PHY_INTERFACE_MODE_RGMII_TXID:
+ 	case PHY_INTERFACE_MODE_RGMII_RXID:
+-		qca8k_write(priv, reg, QCA8K_PORT_PAD_RGMII_EN);
++		/* On QCA8337 PORT0_PAD also holds the SGMII bits of port 6
++		 * (force mode, clock edges; see qca8k_pcs_config()). Keep them
++		 * when port 0 is RGMII next to an SGMII port 6, else the
++		 * port 6 link breaks when port 0 comes up.
++		 */
++		if (port == 0 && priv->switch_id == QCA8K_ID_QCA8337) {
++			u32 keep = QCA8K_PORT_PAD_SGMII_FORCE_MODE |
++				   QCA8K_PORT0_PAD_SGMII_RXCLK_FALLING_EDGE |
++				   QCA8K_PORT0_PAD_SGMII_TXCLK_FALLING_EDGE;
++
++			qca8k_rmw(priv, reg, ~keep, QCA8K_PORT_PAD_RGMII_EN);
++		} else {
++			qca8k_write(priv, reg, QCA8K_PORT_PAD_RGMII_EN);
++		}
+
+ 		/* Configure rgmii delay */
+ 		qca8k_mac_config_setup_internal_delay(priv, cpu_port_index, reg);
+@@ -1368,8 +1381,13 @@
+ 		/* QCA8337 requires to set rgmii rx delay for all ports.
+ 		 * This is enabled through PORT5_PAD_CTRL for all ports,
+ 		 * rather than individual port registers.
++		 * Not on boards that keep PORT5_PAD_CTRL clear: with it set,
++		 * the QCA7500 on port 0 of the AVM FRITZ!Powerline 1240 AX
++		 * receives none of the frames the switch sends it.
+ 		 */
+-		if (priv->switch_id == QCA8K_ID_QCA8337)
++		if (priv->switch_id == QCA8K_ID_QCA8337 &&
++		    !of_property_read_bool(priv->dev->of_node,
++					   "qca,no-global-rgmii-rx-delay"))
+ 			qca8k_write(priv, QCA8K_REG_PORT5_PAD_CTRL,
+ 				    QCA8K_PORT_PAD_RGMII_RX_DELAY_EN);
+ 		break;

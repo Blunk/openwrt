@@ -1,0 +1,39 @@
+Subject: [PATCH] wifi: ath11k: shrink RX/monitor ring sizes on low-RAM IPQ5018
+
+The ath11k RX buffer pools (the DP RX refill ring plus the monitor rings)
+are sized for high-RAM parts. Their backing skbs come from the page-
+fragment cache, where a single referenced fragment pins a whole order-3
+(32 KiB) page, so the real footprint is several times the nominal ring
+bytes. On the FRITZ!Powerline 1240 AX (IPQ5018, 256 MB, ~200 MB managed,
+no swap) this grows until the kernel OOMs within ~25 min: tasks then pile
+up in direct reclaim (load ~10 at 0% CPU), fork() fails, and the hardware
+watchdog resets the board. Confirmed with CONFIG_PAGE_OWNER: the dominant
+and growing allocation is
+  __netdev_alloc_skb <- ath11k_dp_rxbufs_replenish <- ath11k_dp_process_rx.
+
+Shrink the RX buffer ring and the monitor rings, as done on other 256 MB
+IPQ5018 hardware. DP_RXDMA_REFILL_RING_SIZE is deliberately left at 2048:
+it is the RX buffer-size argument, not a ring depth, so changing it would
+only advertise a wrong buffer length.
+
+This is a low-RAM workaround; there is no upstream fix yet (see refs).
+
+Ref: https://github.com/openwrt/openwrt/issues/24154
+Based-on: yanko-yankulov/openwrt-mr80x ee7747f ("ath11k: decrease rx ring sizes")
+--- a/drivers/net/wireless/ath/ath11k/dp.h
++++ b/drivers/net/wireless/ath/ath11k/dp.h
+@@ -216,11 +216,11 @@
+ #define DP_REO_EXCEPTION_RING_SIZE	128
+ #define DP_REO_CMD_RING_SIZE		256
+ #define DP_REO_STATUS_RING_SIZE		2048
+-#define DP_RXDMA_BUF_RING_SIZE		4096
++#define DP_RXDMA_BUF_RING_SIZE		512
+ #define DP_RXDMA_REFILL_RING_SIZE	2048
+ #define DP_RXDMA_ERR_DST_RING_SIZE	1024
+-#define DP_RXDMA_MON_STATUS_RING_SIZE	1024
+-#define DP_RXDMA_MONITOR_BUF_RING_SIZE	4096
++#define DP_RXDMA_MON_STATUS_RING_SIZE	128
++#define DP_RXDMA_MONITOR_BUF_RING_SIZE	128
+ #define DP_RXDMA_MONITOR_DST_RING_SIZE	2048
+ #define DP_RXDMA_MONITOR_DESC_RING_SIZE	4096
+ 

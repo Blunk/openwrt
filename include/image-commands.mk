@@ -259,6 +259,31 @@ define Build/append-uImage-fakehdr
 	cat $@.fakehdr >> $@
 endef
 
+# AVM FIT kernel container for EVA, written to the "fit0" kernel partition.
+define Build/avm-fit-kernel
+	$(STAGING_DIR_HOST)/bin/lzma e $(1) $@.dtb -lc3 -lp0 -pb2 -d23
+	$(TOPDIR)/scripts/avm-fit.py kernel \
+		--prefix $(AVM_FIT_PREFIX) --gu-version $(AVM_FIT_GU_VERSION) \
+		--load $(KERNEL_LOADADDR) --kernel $@ \
+		--dtb-load $(AVM_FIT_DTB_LOADADDR) --dtb $@.dtb \
+		-o $@.new
+	@mv $@.new $@
+	@rm -f $@.dtb
+endef
+
+# EVA RAM-boot recovery image: the kernel container next to the root file
+# system, which EVA loads to RAM and the kernel maps as phram MTD "rootfs".
+# This avoids EVA's ~16 MiB kernel-decompression limit, which a full
+# initramfs recovery would exceed on this device (HW275).
+define Build/avm-fit-eva
+	$(TOPDIR)/scripts/avm-fit.py eva \
+		--prefix $(AVM_FIT_PREFIX) --gu-version $(AVM_FIT_GU_VERSION) \
+		--load $(KERNEL_LOADADDR) --kernel $(IMAGE_KERNEL) \
+		--rootfs-load $(AVM_FIT_ROOTFS_LOADADDR) \
+		--rootfs-size $(AVM_FIT_ROOTFS_SIZE) --rootfs $(IMAGE_ROOTFS) \
+		-o $@
+endef
+
 define Build/buffalo-dhp-image
 	$(STAGING_DIR_HOST)/bin/mkdhpimg $@ $@.new
 	mv $@.new $@
