@@ -51,6 +51,11 @@ define U-Boot/fritz7530
   BUILD_DEVICES:=avm_fritzbox-7530
 endef
 
+define U-Boot/fritz6850
+  NAME:=FritzBox 6850 LTE
+  BUILD_DEVICES:=avm_fritzbox-6850-lte
+endef
+
 define U-Boot/huawei_ap4050dn
   NAME:=Huawei AP4050DN
   BUILD_DEVICES:=huawei_ap4050dn
@@ -90,6 +95,6 @@ define Package/u-boot/install
 	$(if $(filter fritz%,$(BUILD_VARIANT)),$(INSTALL_BIN) $(PKG_BUILD_DIR)/upload-to-f4040.sh $(1)/)
 endef
 
-UBOOT_TARGETS := fritz1200 fritz3000 fritz4040 fritz7520 fritz7530 huawei_ap4050dn
+UBOOT_TARGETS := fritz1200 fritz3000 fritz4040 fritz7520 fritz7530 fritz6850 huawei_ap4050dn
 
 $(eval $(call BuildPackage/U-Boot))

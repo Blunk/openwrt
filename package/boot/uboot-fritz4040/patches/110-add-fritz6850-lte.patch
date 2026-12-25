@@ -1,0 +1,161 @@
+diff --git a/boards.cfg b/boards.cfg
+index a5a6d74..46bfb8f 100644
+--- a/boards.cfg
++++ b/boards.cfg
+@@ -210,6 +210,7 @@ fritz3000		     arm	 armv7	     ipq40xx_cdp	 qcom		qca
+ fritz4040		     arm	 armv7	     ipq40xx_cdp	 qcom		qca
+ fritz7520		     arm	 armv7	     ipq40xx_cdp	 qcom		qca
+ fritz7530		     arm	 armv7	     ipq40xx_cdp	 qcom		qca
++fritz6850		     arm	 armv7	     ipq40xx_cdp	 qcom		qca
+ huawei_ap4050dn              arm         armv7       ipq40xx_cdp         qcom           qca
+ ipq40xx_cdp                  arm         armv7       ipq40xx_cdp         qcom           qca
+ rt-ac58u		     arm	 armv7	     ipq40xx_cdp	 qcom		qca
+diff --git a/fritz/fritz6850.dts b/fritz/fritz6850.dts
+new file mode 100644
+index 0000000..7e92ec2
+--- /dev/null
++++ b/fritz/fritz6850.dts
+@@ -0,0 +1,70 @@
++/dts-v1/;
++
++/ {
++	#address-cells = <0x1>;
++	#size-cells = <0x1>;
++	model = "AVM FRITZ!Box 6850 LTE";
++	compatible = "qcom,ipq40xx";
++	interrupt-parent = <0x1>;
++
++	chosen {
++		bootargs-append = " clk_ignore_unused ";
++	};
++
++	soc {
++		#address-cells = <0x1>;
++		#size-cells = <0x1>;
++		ranges;
++		compatible = "simple-bus";
++
++		qpic-nand@79b0000 {
++			compatible = "qcom,ebi2-nandc-bam", "qcom,msm-nand";
++			reg = < 0x79b0000 0x1000 >;
++			#address-cells = < 0x01 >;
++			#size-cells = < 0x00 >;
++			clocks = < 0x04 0x2d 0x04 0x2c >;
++			clock-names = "core", "aon";
++			dmas = < 0x14 0x00 0x14 0x01 0x14 0x02 >;
++			dma-names = "tx", "rx", "cmd";
++			status = "ok";
++
++			nandcs@0 {
++				compatible = "qcom,nandcs", "avm,nand_partitions";
++				reg = < 0x00 >;
++				#address-cells = < 0x01 >;
++				#size-cells = < 0x01 >;
++				nand-ecc-strength = < 0x04 >;
++				nand-ecc-step-size = < 0x200 >;
++				nand-bus-width = < 0x08 >;
++			};
++		};
++
++	};
++
++	reserved-memory {
++		#address-cells = <0x1>;
++		#size-cells = <0x1>;
++		ranges;
++
++		rsvd1@87000000 {
++			reg = <0x87000000 0x500000>;
++			no-map;
++		};
++
++		wifi_dump@87500000 {
++			reg = <0x87500000 0x600000>;
++			no-map;
++		};
++
++		rsvd2@87B00000 {
++			reg = <0x87b00000 0x500000>;
++			no-map;
++		};
++	};
++
++	avm-hw-revision {
++		compatible = "avm,avm_hw_revision";
++		revision = "262";
++		subrevision = "0";
++	};
++};
+diff --git a/include/configs/fritz6850.h b/include/configs/fritz6850.h
+new file mode 100644
+index 0000000..daa8218
+--- /dev/null
++++ b/include/configs/fritz6850.h
+@@ -0,0 +1,67 @@
++/*
++ * Configuration for the AVM Fritz!Box 6850 LTE
++ */
++
++#ifndef __CONFIG_H
++#define __CONFIG_H
++
++#include <configs/ipq40xx_cdp.h>
++
++#define CONFIG_MODEL_FRITZ6850
++#define CONFIG_MODEL		"FRITZ6850"
++
++/* Force the 4-port QCA8075 BGA ethernet board-param. The 6850's SMEM platform
++ * type otherwise selects a switch/MDIO pin config (e.g. a QFN variant) that
++ * leaves the PHYs dead in U-Boot -> no link, no TFTP (NAND boot still works).
++ * DK04_1_C1 (sw_gpio_bga) matches the 4040/7530-class 4-port wiring. */
++#define CONFIG_AVM_MACHTYPE_OVERRIDE	MACH_TYPE_IPQ40XX_AP_DK04_1_C1
++#define MTDIDS_DEFAULT		"nand1=nand1"
++#define MTDPARTS_DEFAULT	"mtdparts=nand1:2816k(urlader)ro,8448k(nand-tffs)ro,4096k(kernel)ro,4096k(reserved-kernel)ro,111616k(ubi)"
++
++#undef CONFIG_BOOTDELAY
++#define CONFIG_BOOTDELAY 3
++
++#undef CONFIG_BOOTCOMMAND
++#define CONFIG_BOOTCOMMAND		"run fritzboot"
++
++#define CONFIG_EXTRA_ENV_SETTINGS				\
++	"mtdids=" MTDIDS_DEFAULT "\0"				\
++	"mtdparts=" MTDPARTS_DEFAULT "\0"			\
++	"nandboot=ubi part ubi && ubi read 0x85000000 kernel && bootm\0"	\
++	"tftpboot=tftpboot && bootm; sleep 2; run tftpboot\0"	\
++	"fritzboot=run tftpboot;\0"				\
++
++#undef V_PROMPT
++#define V_PROMPT		"(" CONFIG_MODEL ") # "
++
++#define CONFIG_AVM_QPIC_NAND
++#define CONFIG_AVM_EVA_MAC_EXTRACT
++#define CONFIG_AVM_EVA_CFG_OFFSET	0x2BD800
++
++/* Flash/recovery network stays on EVA's 192.168.178.0/24 subnet so it never
++ * overlaps a typical 192.168.1.0/24 LAN (whose gateway is usually 192.168.1.1,
++ * which would otherwise collide with the box's own U-Boot IP). */
++#undef CONFIG_IPADDR
++#define CONFIG_IPADDR           192.168.178.1
++#define CONFIG_SERVERIP         192.168.178.10
++#define CONFIG_NETMASK          255.255.255.0
++#define CONFIG_BOOTFILE         CONFIG_MODEL ".bin"
++#define CONFIG_LZO
++#define CONFIG_LZMA
++#define CONFIG_SYS_LONGHELP
++
++#define CONFIG_CMD_MISC
++#define CONFIG_CMD_ELF
++#define CONFIG_CMD_IMI
++#define CONFIG_CMD_LOADB
++#define CONFIG_CMD_SPI
++#define CONFIG_CMD_TFTPSRV
++
++#undef CONFIG_SYS_LOAD_ADDR
++#define CONFIG_SYS_LOAD_ADDR    0x85000000
++
++#undef CONFIG_SYS_TEXT_BASE
++#define CONFIG_SYS_TEXT_BASE	0x84200000
++
++#endif
++
