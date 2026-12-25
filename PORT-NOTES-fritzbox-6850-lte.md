@@ -1,0 +1,123 @@
+# AVM FRITZ!Box 6850 LTE — porting notes & hardware reference
+
+Working branch: `fritz-box-6850-lte`. Dev/status doc — **drop before upstreaming.**
+All hardware facts below are either read off the running board (OpenWrt booted in
+RAM) or taken from AVM's GPL source drop (`osp.avm.de`, `Fritz_Box_HW262-*.dts`).
+Only GPL sources are used; AVM proprietary binaries are never reverse-engineered.
+
+## Status (2026-12-25)
+
+**OpenWrt boots and runs in RAM.** First successful boot: SNAPSHOT r39594+1,
+kernel 6.18.68, `board_name = avm,fritzbox-6850-lte`.
+
+| Subsystem | State |
+|-----------|-------|
+| Boot (EVA → U-Boot → TFTP → initramfs) | ✅ works |
+| CPU / RAM | ✅ 4× Cortex-A7, 512 MB RAM |
+| NAND | ✅ detected, 512 MiB (only first 128 MiB partitioned — see below) |
+| Ethernet switch (QCA8075, lan1–4) | ✅ works |
+| WiFi (2× QCA4019) | ⚠️ radios probe but no calibration data (see TODO) |
+| LTE modem (Fibocom NL668) | ⚠️ not enumerating — GPIO power-on missing |
+| Persistent install (sysupgrade to NAND) | ⬜ not done yet |
+
+## Corrections to the initial commit (0c1fa84)
+
+The first commit's message/assumptions were wrong on three counts — all confirmed
+against real hardware and AVM's GPL DTS:
+
+| Field | Was stated | Actual |
+|-------|-----------|--------|
+| RAM | 128 MB | **512 MB** (`MemTotal 504760 kB`) |
+| NAND | 128 MB | **512 MiB** (SLC, 256 KiB erase, 4096 page) |
+| Console UART | gpio16/gpio17 | **gpio60 (TX) / gpio61 (RX)** |
+
+## Hardware reference
+
+- **SoC**: Qualcomm IPQ4019 ("Dakota"), 4× Cortex-A7. (BGA, marking `IPQ4019 0VV
+  NK239DPX`.) AVM hardware id **HW262**.
+- **RAM**: 512 MB (EVA `GETENV memsize = 0x20000000`, 0x80000000–0xA0000000).
+- **NAND**: 512 MiB SLC. Only the first **128 MiB** is partitioned — AVM's own GPL
+  DTS stops `ubi` at `reg = <0x1300000 0x6D00000>` (ends at 0x8000000 = 128 MiB),
+  commenting *"Partitionen werden vom Urlader eingetragen"* (the urlader manages
+  the chip dynamically; EVA `GETENV` mtd values differ from the DTS). The upper
+  ~384 MiB is unmapped — reclaimable for a larger `ubi`, pending a check of what
+  EVA keeps there (modem fw / recovery?).
+- **Ethernet**: QCA8075 5-port Gigabit PHY (marking `QCA8075 0VV PU329TBP`), wired
+  as 4× LAN. PSGMII (`qcom,ess-interface-select = TCSR_ESS_PSGMII`), MDIO@90000,
+  PHYs at addresses 0–3, 4× gmac (eth0–3). No GPIO PHY reset (power-on reset only).
+  gmac2/gmac3 `macname = usb_board_mac / usb_rndis_mac` in AVM's DTS.
+- **WiFi**: 2× QCA4019 integrated (`a000000.wifi` 2.4 GHz, `a800000.wifi` 5 GHz),
+  ath10k-ct firmware `10.4b-ct-4019-fW-14`. Cal-variant string `AVM-FRITZBox-68…`.
+- **LTE modem**: Fibocom **NL668-EAU** on USB (module marking `…C-FOB-NL668-EAU`).
+  Control via AVM `wwan` node (`avm,gpio-aggregator`):
+  `gpio9 = wwan_power`, `gpio10 = wwan_reset`, `gpio11 = wwan_disable`,
+  `gpio31 = wwan_vctrl` (all active-high).
+- **DECT**: Dialog **SC14448** baseband (marking `SC14448 B96R101QNC`, 2023) in its
+  own RF can, with a 5-pad test header below it. Telephony/PCM-link on gpio20–27.
+- **Serial console**: `blsp_uart0 @ 0x78af000` on **gpio60 (TX) / gpio61 (RX)**,
+  115200 8N1, 3.3 V. (The 2nd UART `serial@0x78b0000` is disabled in the DTS.)
+  Physical header not yet located; no serial attached so far.
+- **LEDs** (active-low): 32 red:info, 33 green:info, 34 wlan, 35 fon, 39 power,
+  45 connect. **Buttons** (active-low): 41 connect/WPS, 42 wlan, 43 dect/fon.
+  **USB power enable**: gpio49 (active-high). **PHY/DECT**: gpio40 dect_reset.
+- **MACs**: device MAC from urlader `maca` (`d4:24:dd:b7:cc:56`). Note U-Boot used a
+  fallback MAC `00:03:7f:ba:db:ad` (Atheros default) during TFTP — cosmetic.
+
+### Real MTD layout (Linux, from our DTS)
+
+```
+mtd0  SBL1       0x00080000     mtd6  urlader1   0x00040000
+mtd1  MIBIB      0x00080000     mtd7  nand-tffs  0x00840000
+mtd2  QSEE       0x00080000     mtd8  uboot0     0x00400000
+mtd3  CDT        0x00040000     mtd9  uboot1     0x00400000
+mtd4  QSEE_B     0x00080000     mtd10 ubi        0x06d00000 (109 MiB, OpenWrt rootfs+overlay)
+mtd5  urlader0   0x00040000
+```
+NB: this differs from the U-Boot package's mtdparts (`kernel` / `reserved-kernel`);
+the persistent install must target `uboot0/uboot1` + `ubi` correctly. The U-Boot
+`nandboot` reads the `ubi` volume named `kernel`.
+
+## First-flash procedure (RAM, non-destructive)
+
+Driver: `flash6850.py` (scratchpad). Two stages, both on **192.168.178.0/24** over
+the host's `enp6s0` (host `192.168.178.10`, box `192.168.178.1`) so nothing
+collides with a `192.168.1.0/24` LAN. All RAM — a power-cycle returns to stock.
+
+1. **EVA** ram-loads our U-Boot: FTP `adam2/adam2` @ 192.168.178.1, `MEDIA SDRAM`,
+   `STOR` at offset `0x88600000` (matches OpenWrt `eva_ramboot.py --offset`).
+2. **U-Boot** (this branch's `uboot-fritz6850.bin`) comes up on 192.168.178.1 and
+   TFTPs `FRITZ6850.bin` (the initramfs) from 192.168.178.10, then `bootm`.
+
+**Gotcha that cost us a day:** the host **firewalld** silently drops the box's
+inbound TFTP (UDP:69) — ARP passes, the UDP request does not. `flash6850.py` now
+puts `enp6s0` in firewalld's `trusted` zone for the flash. Everything on the box
+side (EVA ramboot, U-Boot, ethernet, ARP, TFTP) was correct all along.
+
+U-Boot env: `ipaddr=192.168.178.1`, `serverip=192.168.178.10` (set in
+`fritz6850.h`, overriding the chunkeey `ipq40xx_cdp.h` 192.168.1.x defaults which
+would clash with a typical gateway). `fritzboot` is TFTP-first for the install
+build; the persistent NAND U-Boot should prefer `nandboot`.
+
+## U-Boot port (this commit)
+
+Added a `fritz6850` variant to `package/boot/uboot-fritz4040` (chunkeey
+FritzBox-4040-UBOOT, the IPQ4019 2nd-stage U-Boot):
+- `patches/110-add-fritz6850-lte.patch`: `include/configs/fritz6850.h`,
+  `fritz/fritz6850.dts`, a `fritz6850` line in `boards.cfg`.
+- `Makefile`: `U-Boot/fritz6850` (`BUILD_DEVICES avm_fritzbox-6850-lte`) + added to
+  `UBOOT_TARGETS`.
+- `CONFIG_AVM_MACHTYPE_OVERRIDE = DK04_1_C1` (4-port QCA8075 BGA) — turned out
+  unneeded (eth worked without it) but harmless; revisit.
+
+## TODO
+
+1. **WiFi calibration** — `pre-cal-ahb-a000000.wifi.bin` / `…a800000…` are 0 bytes;
+   caldata is not being extracted from `urlader`/TFFS. Fix the caldata hotplug and
+   get the `AVM-FRITZBox-68xx` variant into `board-2.bin`.
+2. **LTE modem power-on** — NL668 not enumerating (USB shows only root hubs). Drive
+   the `wwan` GPIOs (power/reset/vctrl) — AVM uses a sequence, not static hogs.
+3. **Reclaim NAND** — grow `ubi` toward 512 MiB after confirming the upper region
+   is free.
+4. **Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.
+5. Fix the Linux DTS console pinmux to gpio60/61; set U-Boot `fritzboot` to
+   `nandboot`-first for the persistent build.
