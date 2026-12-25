@@ -82,6 +82,7 @@ ipq40xx_setup_interfaces()
 	netgear,srr60)
 		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
 		;;
+	avm,fritzbox-6850-lte|\
 	avm,fritzbox-7530|\
 	netgear,rbs40|\
 	netgear,rbs50|\
