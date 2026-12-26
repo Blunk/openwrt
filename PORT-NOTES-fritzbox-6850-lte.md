@@ -21,7 +21,7 @@ EVA → our second-stage U-Boot (NAND `uboot0`) → `nandboot` (`ubi read kernel
 | NAND | ✅ detected, 512 MiB, fully partitioned into UBI |
 | Ethernet switch (QCA8075, lan1–4) | ✅ works |
 | WiFi (2× QCA4019) | ✅ works (pre-cal extracted from urlader; both radios up) |
-| LTE modem (Fibocom NL668) | ⚠️ not enumerating — GPIO power-on missing |
+| LTE modem (Fibocom NL668) | ⚠️ USB2 controller enabled + GPIOs exported, but modem still does not enumerate (see below) |
 
 ## Corrections to the initial commit (0c1fa84)
 
@@ -127,8 +127,29 @@ FritzBox-4040-UBOOT, the IPQ4019 2nd-stage U-Boot):
    for this board and left 0-byte files). `-i 1 -l 12064` is unchanged (same QCA4019
    pre-cal size). Verified end to end: both radios probe (`cal pre-cal-file`) and an
    AP beacons on 2.4 and 5 GHz. No `board-2.bin` change needed (see WiFi note above).
-2. **LTE modem power-on** — NL668 not enumerating (USB shows only root hubs). Drive
-   the `wwan` GPIOs (power/reset/vctrl) — AVM uses a sequence, not static hogs.
+2. **LTE modem power-on** — still not enumerating. Progress and findings (2026-12-26):
+   - **USB2 controller enabled.** IPQ4019 has two USB controllers; the dtsi only had
+     `&usb3` on. AVM's own dtsi enables **both** `usb2` + `usb3` (+ both HS phys, single
+     `tcsr@194b000` host-mode). The NL668 is USB 2.0, so it must be on `usb2`. Enabled
+     `&usb2`/`&usb2_hs_phy` → a third USB bus (bus 3, HS) now registers. Both dwc3
+     controllers bind cleanly (`6000000.usb`, `8a00000.usb`), 3 root hubs poll.
+   - **wwan GPIOs → `gpio-export`.** AVM's `avm,wwan` is just the upstream
+     `gpio-aggregator` (forwarder, no in-kernel sequence) — a proprietary AVM userspace
+     daemon drives the power-on. Replaced the static hogs with a `gpio-export` node so
+     `/sys/class/gpio/wwan_{power,vctrl,disable,reset}` are userspace-controllable.
+     Initial state = power 1, vctrl 1, disable 0, reset 0 (= AVM "enabled, out of reset").
+   - **Still no enumeration.** With the controllers up, swept all 8 power/vctrl/disable
+     combinations, each with a 1 s reset pulse, plus a clean "apply VBAT, reset
+     deasserted, wait 40 s" test. **Zero USB connect events on any bus.** `gpio49`
+     (usb-power) is high. So the modem never presents on USB regardless of these lines.
+   - **Blocked on the exact power-on sequence**, which is in AVM's non-GPL userspace and
+     not in the GPL DTS/driver. The NL668-EAU/MDM9x07 likely needs a dedicated PWRKEY
+     pulse (none of the four AVM lines is obviously a PWRKEY), or a precise timing AVM's
+     daemon performs. Two datasheet sources (richardsonrfpd, manualmachine) returned 403.
+   - **To finish, hardware access is likely required:** a serial console (gpio60/61 — see
+     item 3) to watch AVM stock firmware bring the modem up and capture the real GPIO
+     sequence/timing, and/or a multimeter to confirm VBAT actually reaches the module when
+     `wwan_power=1`. Alternatively, the NL668 hardware design guide's PWRKEY section.
 3. ~~**Reclaim NAND** — grow `ubi` toward 512 MiB.~~ ✅ done (full chip in UBI,
    `rootfs_data` 458 MiB).
 4. ~~**Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.~~

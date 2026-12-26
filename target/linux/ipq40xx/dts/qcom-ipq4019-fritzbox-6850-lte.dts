@@ -106,6 +106,43 @@
 			gpios = <&tlmm 45 GPIO_ACTIVE_LOW>;
 		};
 	};
+
+	/*
+	 * LTE modem (Fibocom NL668-EAU) control lines, GPIO numbers and
+	 * polarities from AVM's GPL device tree (avm,wwan gpio-aggregator:
+	 * reset, disable, power, vctrl). AVM's aggregator exposes these to a
+	 * userspace daemon that performs the power-on sequence; there is no
+	 * in-kernel sequence. Export them so userspace can drive the bring-up.
+	 * Initial state = powered, enabled, out of reset.
+	 */
+	gpio_export {
+		compatible = "gpio-export";
+		#size-cells = <0>;
+
+		wwan_power {
+			gpio-export,name = "wwan_power";
+			gpio-export,output = <1>;
+			gpios = <&tlmm 9 GPIO_ACTIVE_HIGH>;
+		};
+
+		wwan_vctrl {
+			gpio-export,name = "wwan_vctrl";
+			gpio-export,output = <1>;
+			gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+		};
+
+		wwan_disable {
+			gpio-export,name = "wwan_disable";
+			gpio-export,output = <0>;
+			gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
+		};
+
+		wwan_reset {
+			gpio-export,name = "wwan_reset";
+			gpio-export,output = <0>;
+			gpios = <&tlmm 10 GPIO_ACTIVE_HIGH>;
+		};
+	};
 };
 
 &watchdog {
@@ -150,42 +187,6 @@
 		output-high;
 	};
 
-	/*
-	 * LTE modem (Fibocom NL668-EAU) power/reset control.
-	 * GPIO assignments taken from the AVM GPL device tree
-	 * (avm,wwan gpio-aggregator: power, reset, disable, vctrl).
-	 * Hogged to the "modem enabled, out of reset" state so the
-	 * module powers up and enumerates on the USB bus.
-	 * TODO: verify the bring-up sequence/polarities on real hardware;
-	 * a static hog cannot perform a timed reset pulse if one is needed.
-	 */
-	wwan-power {
-		line-name = "wwan_power";
-		gpios = <9 GPIO_ACTIVE_HIGH>;
-		gpio-hog;
-		output-high;
-	};
-
-	wwan-vctrl {
-		line-name = "wwan_vctrl";
-		gpios = <31 GPIO_ACTIVE_HIGH>;
-		gpio-hog;
-		output-high;
-	};
-
-	wwan-disable {
-		line-name = "wwan_disable";
-		gpios = <11 GPIO_ACTIVE_HIGH>;
-		gpio-hog;
-		output-low;
-	};
-
-	wwan-reset {
-		line-name = "wwan_reset";
-		gpios = <10 GPIO_ACTIVE_HIGH>;
-		gpio-hog;
-		output-low;
-	};
 };
 
 &nand {
@@ -296,6 +297,16 @@
 };
 
 &usb3 {
+	status = "okay";
+};
+
+/* The internal Fibocom NL668-EAU LTE modem (USB 2.0) hangs off the
+ * second, HS-only USB controller. */
+&usb2_hs_phy {
+	status = "okay";
+};
+
+&usb2 {
 	status = "okay";
 };
 
