@@ -22,7 +22,8 @@ EVA → our second-stage U-Boot (NAND `uboot0`) → `nandboot` (`ubi read kernel
 | Ethernet switch (QCA8075, lan1–4) | ✅ works |
 | WiFi (2× QCA4019) | ✅ works (pre-cal extracted from urlader; both radios up) |
 | LTE modem (Fibocom NL668, USB 1508:1001) | ✅ **enumerates** (ttyUSB0-2 + MBIM) — root cause was wrong GPIO resting state, fixed in DTS. |
-| LTE control stack (ModemManager + MBIM) | ✅ **works** (SIM-less verified). MM's fibocom plugin owns the modem: `cdc-wdm0` (mbim), `ttyUSB1` (at), `wwan0` (net); reports NL668-EAU / IMEI / 2G-3G-4G + EU bands; correctly `sim-missing`. Data bearer (APN) needs a SIM |
+| LTE control stack (ModemManager + MBIM) | ✅ **works**. MM's fibocom plugin owns the modem: `cdc-wdm0` (mbim), `ttyUSB1` (at), `wwan0` (net); reports NL668-EAU / 2G-3G-4G + EU bands |
+| **LTE data connection** | ✅ **works end to end**. With a SIM: PIN auto-unlock, LTE registration (`home`), bearer up on `wwan0`, default route, DNS + internet verified (~32 ms RTT). Auto-reconnects on boot |
 
 ## Corrections to the initial commit (0c1fa84)
 
@@ -217,10 +218,27 @@ booted board (`mmcli`):
 - **Modem sysfs path (stable, hardcode into the `device` option):**
   `/sys/devices/platform/soc/60f8800.usb/6000000.usb/xhci-hcd.1.auto/usb3/3-1`.
 
-**Phase 2 part B (needs a SIM):** add a `proto modemmanager` interface (`device` = the
-path above, `apn`, `iptype`, optional `pincode`/`auth`), put it in the firewall `wan`
-zone, `ifup wwan`, then `mmcli -m 0` / `mmcli -b 0` for registration + bearer. Template
-kept with the dev notes.
+**Phase 2 part B — DONE (2026-12-26, data connection works end to end).** A
+`config interface 'wwan'` with `proto modemmanager` was added to `/etc/config/network`
+(on-box, preserved across sysupgrade — not committed, since a WAN with a live APN/PIN
+doesn't belong in the port branch):
+```
+option proto    'modemmanager'
+option device   '/sys/devices/platform/soc/60f8800.usb/6000000.usb/xhci-hcd.1.auto/usb3/3-1'
+option apn      'internet'    # worked for the test SIM; set per carrier
+option iptype   'ipv4'
+option pincode  '****'        # SIM PIN; MM auto-unlocks on every boot
+option auto     '1'
+```
+plus `wwan` added to the firewall `wan` zone. Verified on-box: MM auto-unlocks the SIM
+PIN, modem `state: connected`, LTE `registration: home` (RSRP ~-78 dBm), bearer up on
+`wwan0` with a carrier IP + gateway + DNS, default route installed (metric 10), and real
+internet confirmed (DNS resolves, ping ~32 ms). `autostart: true` — it reconnects
+automatically on boot. **Full LTE WAN is functional.** (The NL668 also exposes a benign
+secondary `sim-pin2` lock used only for fixed-dialing/billing — it does not gate data.)
+Note on the control path: `mmcli` `--command=` AT access is refused (`Unauthorized:
+Operation only allowed in debug mode`) because we did not enable
+`MODEMMANAGER_WITH_AT_COMMAND_VIA_DBUS`; use `mmcli` queries, not raw AT, for diagnostics.
 3. ~~**Reclaim NAND** — grow `ubi` toward 512 MiB.~~ ✅ done (full chip in UBI,
    `rootfs_data` 458 MiB).
 4. ~~**Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.~~
