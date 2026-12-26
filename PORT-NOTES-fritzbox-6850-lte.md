@@ -20,7 +20,7 @@ EVA → our second-stage U-Boot (NAND `uboot0`) → `nandboot` (`ubi read kernel
 | CPU / RAM | ✅ 4× Cortex-A7, 512 MB RAM |
 | NAND | ✅ detected, 512 MiB, fully partitioned into UBI |
 | Ethernet switch (QCA8075, lan1–4) | ✅ works |
-| WiFi (2× QCA4019) | ⚠️ radios probe but no calibration data (see TODO) |
+| WiFi (2× QCA4019) | ✅ works (pre-cal extracted from urlader; both radios up) |
 | LTE modem (Fibocom NL668) | ⚠️ not enumerating — GPIO power-on missing |
 
 ## Corrections to the initial commit (0c1fa84)
@@ -50,7 +50,11 @@ against real hardware and AVM's GPL DTS:
   PHYs at addresses 0–3, 4× gmac (eth0–3). No GPIO PHY reset (power-on reset only).
   gmac2/gmac3 `macname = usb_board_mac / usb_rndis_mac` in AVM's DTS.
 - **WiFi**: 2× QCA4019 integrated (`a000000.wifi` 2.4 GHz, `a800000.wifi` 5 GHz),
-  ath10k-ct firmware `10.4b-ct-4019-fW-14`. Cal-variant string `AVM-FRITZBox-68…`.
+  ath10k-ct firmware `10.4b-ct-4019-fW-14`. DTS cal-variant `AVM-FRITZBox-6850-LTE`
+  (ath10k truncates it to `AVM-FRITZBox-68` in log messages — cosmetic). No 6850
+  entry exists in `board-2.bin`, but that is not needed: a valid pre-cal makes
+  ath10k match a board entry by `bmi-board-id` (0:20 / 0:21, same crc as the 7530)
+  and take per-device calibration from the pre-cal file.
 - **LTE modem**: Fibocom **NL668-EAU** on USB (module marking `…C-FOB-NL668-EAU`).
   Control via AVM `wwan` node (`avm,gpio-aggregator`):
   `gpio9 = wwan_power`, `gpio10 = wwan_reset`, `gpio11 = wwan_disable`,
@@ -117,9 +121,12 @@ FritzBox-4040-UBOOT, the IPQ4019 2nd-stage U-Boot):
 
 ## TODO
 
-1. **WiFi calibration** — `pre-cal-ahb-a000000.wifi.bin` / `…a800000…` are 0 bytes;
-   caldata is not being extracted from `urlader`/TFFS. Fix the caldata hotplug and
-   get the `AVM-FRITZBox-68xx` variant into `board-2.bin`.
+1. ~~**WiFi calibration**~~ ✅ done. The caldata hotplug now extracts pre-cal from
+   `urlader` at the 6850's own offsets — TFFS entry `0x207` (2.4 GHz) at `0x38000`,
+   `0x208` (5 GHz) at `0x39000` (the 7530's `0x3C000`/`0x3C800`/`0x3D000` were wrong
+   for this board and left 0-byte files). `-i 1 -l 12064` is unchanged (same QCA4019
+   pre-cal size). Verified end to end: both radios probe (`cal pre-cal-file`) and an
+   AP beacons on 2.4 and 5 GHz. No `board-2.bin` change needed (see WiFi note above).
 2. **LTE modem power-on** — NL668 not enumerating (USB shows only root hubs). Drive
    the `wwan` GPIOs (power/reset/vctrl) — AVM uses a sequence, not static hogs.
 3. ~~**Reclaim NAND** — grow `ubi` toward 512 MiB.~~ ✅ done (full chip in UBI,

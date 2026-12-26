@@ -24,7 +24,15 @@ case "$FIRMWARE" in
 	avm,fritzbox-4040)
 		/usr/bin/fritz_cal_extract -i 1 -s 0x400 -e 0x207 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader_config")
 		;;
-	avm,fritzbox-6850-lte|\
+	avm,fritzbox-6850-lte)
+		# urlader stores the 2.4 GHz (wifi0) pre-cal as TFFS entry 0x207
+		# at offset 0x38000 (verified on HW262). 0x3C000/0x3C800/0x3D000
+		# are the 7530-class offsets, kept as fallbacks for fw variation.
+		/usr/bin/fritz_cal_extract -i 1 -s 0x38000 -e 0x207 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader0") || \
+		/usr/bin/fritz_cal_extract -i 1 -s 0x38000 -e 0x207 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader1") || \
+		/usr/bin/fritz_cal_extract -i 1 -s 0x3C000 -e 0x207 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader0") || \
+		/usr/bin/fritz_cal_extract -i 1 -s 0x3C000 -e 0x207 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader1")
+		;;
 	avm,fritzbox-7530|\
 	avm,fritzrepeater-1200|\
 	avm,fritzrepeater-3000)
@@ -92,7 +100,14 @@ case "$FIRMWARE" in
 	avm,fritzbox-4040)
 		/usr/bin/fritz_cal_extract -i 1 -s 0x400 -e 0x208 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader_config")
 		;;
-	avm,fritzbox-6850-lte|\
+	avm,fritzbox-6850-lte)
+		# urlader stores the 5 GHz (wifi1) pre-cal as TFFS entry 0x208
+		# at offset 0x39000 (verified on HW262); 7530-class offsets as fallback.
+		/usr/bin/fritz_cal_extract -i 1 -s 0x39000 -e 0x208 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader0") || \
+		/usr/bin/fritz_cal_extract -i 1 -s 0x39000 -e 0x208 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader1") || \
+		/usr/bin/fritz_cal_extract -i 1 -s 0x3C800 -e 0x208 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader0") || \
+		/usr/bin/fritz_cal_extract -i 1 -s 0x3C800 -e 0x208 -l 12064 -o /lib/firmware/$FIRMWARE $(find_mtd_chardev "urlader1")
+		;;
 	avm,fritzbox-7530|\
 	avm,fritzrepeater-1200|\
 	avm,fritzrepeater-3000)
