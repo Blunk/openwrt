@@ -25,14 +25,18 @@ EVA → our second-stage U-Boot (NAND `uboot0`) → `nandboot` (`ubi read kernel
 
 ## Corrections to the initial commit (0c1fa84)
 
-The first commit's message/assumptions were wrong on three counts — all confirmed
+The first commit's message/assumptions were wrong on two counts — both confirmed
 against real hardware and AVM's GPL DTS:
 
 | Field | Was stated | Actual |
 |-------|-----------|--------|
 | RAM | 128 MB | **512 MB** (`MemTotal 504760 kB`) |
 | NAND | 128 MB | **512 MiB** (SLC, 256 KiB erase, 4096 page) |
-| Console UART | gpio16/gpio17 | **gpio60 (TX) / gpio61 (RX)** |
+
+(An earlier revision of these notes also "corrected" the console UART to gpio60/61.
+That was a misread of AVM's SoC dtsi default: the HW262 **board** DTS overrides the
+serial pins back to **gpio16/17** and uses gpio60 as a NAND `qpic_pad7`. The console is
+gpio16/17 — the original assumption was right. See the serial-console note below.)
 
 ## Hardware reference
 
@@ -61,9 +65,15 @@ against real hardware and AVM's GPL DTS:
   `gpio31 = wwan_vctrl` (all active-high).
 - **DECT**: Dialog **SC14448** baseband (marking `SC14448 B96R101QNC`, 2023) in its
   own RF can, with a 5-pad test header below it. Telephony/PCM-link on gpio20–27.
-- **Serial console**: `blsp_uart0 @ 0x78af000` on **gpio60 (TX) / gpio61 (RX)**,
-  115200 8N1, 3.3 V. (The 2nd UART `serial@0x78b0000` is disabled in the DTS.)
-  Physical header not yet located; no serial attached so far.
+- **Serial console**: `blsp1_uart1` (`serial@78af000`, ttyMSM0) on **gpio16 (TX) /
+  gpio17 (RX)**, 115200 8N1, 3.3 V — the standard ipq40xx console, identical to the
+  fritzbox-7530. AVM's SoC dtsi defaults the serial pins to gpio60/61, but the HW262
+  board DTS overrides them to gpio16/17 and uses gpio60 as a NAND (`qpic_pad7`) pad, so
+  the header is on gpio16/17. The DTS now pins it explicitly (`stdout-path =
+  "serial0:115200n8"`, `serial0 = &blsp1_uart1`); verified on-box (`/proc/consoles`
+  shows `ttyMSM0 … (EC p)`, the active/preferred console). The 2nd UART
+  (`serial@78b0000`) stays disabled. Physical header not yet located; no serial attached
+  so far, but the config is correct and ready for an adapter on gpio16/17.
 - **LEDs** (active-low): 32 red:info, 33 green:info, 34 wlan, 35 fon, 39 power,
   45 connect. **Buttons** (active-low): 41 connect/WPS, 42 wlan, 43 dect/fon.
   **USB power enable**: gpio49 (active-high). **PHY/DECT**: gpio40 dect_reset.
@@ -146,16 +156,19 @@ FritzBox-4040-UBOOT, the IPQ4019 2nd-stage U-Boot):
      not in the GPL DTS/driver. The NL668-EAU/MDM9x07 likely needs a dedicated PWRKEY
      pulse (none of the four AVM lines is obviously a PWRKEY), or a precise timing AVM's
      daemon performs. Two datasheet sources (richardsonrfpd, manualmachine) returned 403.
-   - **To finish, hardware access is likely required:** a serial console (gpio60/61 — see
-     item 3) to watch AVM stock firmware bring the modem up and capture the real GPIO
+   - **To finish, hardware access is likely required:** a serial console (gpio16/17,
+     115200 8N1, 3.3 V — now configured) to watch AVM stock firmware bring the modem up and capture the real GPIO
      sequence/timing, and/or a multimeter to confirm VBAT actually reaches the module when
      `wwan_power=1`. Alternatively, the NL668 hardware design guide's PWRKEY section.
 3. ~~**Reclaim NAND** — grow `ubi` toward 512 MiB.~~ ✅ done (full chip in UBI,
    `rootfs_data` 458 MiB).
 4. ~~**Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.~~
    ✅ done (boots standalone from NAND; see resolution section above).
-5. Fix the Linux DTS console pinmux to gpio60/61 (U-Boot `fritzboot` already
-   runs `nandboot` first, falling back to TFTP).
+5. ~~Fix the Linux DTS console pinmux.~~ ✅ no fix needed — it was already correct
+   (gpio16/17, `blsp1_uart1`/ttyMSM0, same as the 7530). The earlier "gpio60/61"
+   belief was a misread of AVM's dtsi default (the board overrides it to gpio16/17).
+   Added an explicit `stdout-path = "serial0:115200n8"` + `serial0` alias to pin the
+   console/baud deterministically; verified `ttyMSM0` is the active console on-box.
 
 ## Persistent NAND boot: root cause + fix (2026-12-26, resolved)
 

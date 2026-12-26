@@ -11,10 +11,19 @@
 	compatible = "avm,fritzbox-6850-lte";
 
 	chosen {
+		/*
+		 * Console is blsp1_uart1 (serial@78af000, ttyMSM0) on gpio16/17,
+		 * 115200 8N1 - the standard ipq40xx console. AVM's SoC dtsi
+		 * defaults the serial pins to gpio60/61, but the HW262 board
+		 * overrides them back to gpio16/17 and uses gpio60 as a NAND
+		 * (qpic) pad, so the serial header is on gpio16/17, not gpio60/61.
+		 */
+		stdout-path = "serial0:115200n8";
 		bootargs-append = " coherent_pool=4M";
 	};
 
 	aliases {
+		serial0 = &blsp1_uart1;
 		ethernet0 = &gmac;
 		led-boot = &power_green;
 		led-failsafe = &info_red;
