@@ -22,7 +22,7 @@ EVA → our second-stage U-Boot (NAND `uboot0`) → `nandboot` (`ubi read kernel
 | Ethernet switch (QCA8075, lan1–4) | ✅ works |
 | WiFi (2× QCA4019) | ✅ works (pre-cal extracted from urlader; both radios up) |
 | LTE modem (Fibocom NL668, USB 1508:1001) | ✅ **enumerates** (ttyUSB0-2 + MBIM) — root cause was wrong GPIO resting state, fixed in DTS. |
-| LTE control stack (ModemManager + MBIM) | 🟡 **built**, pending on-hardware check. Image carries `modemmanager` + `kmod-usb-net-cdc-mbim` + `kmod-usb-serial-option`. SIM-less verification + APN config = remaining work |
+| LTE control stack (ModemManager + MBIM) | ✅ **works** (SIM-less verified). MM's fibocom plugin owns the modem: `cdc-wdm0` (mbim), `ttyUSB1` (at), `wwan0` (net); reports NL668-EAU / IMEI / 2G-3G-4G + EU bands; correctly `sim-missing`. Data bearer (APN) needs a SIM |
 
 ## Corrections to the initial commit (0c1fa84)
 
@@ -200,11 +200,27 @@ boot instead shows option holding If3/If4 and no `cdc-wdm0`, the fix is a target
 quirk narrowing option's match for `1508:1001` to interface-class `0xff` (patch under
 `target/linux/ipq40xx/patches-*/`), mirroring the `0x2cb7:0x01a0` laptop-variant entry.
 
-**SIM-less verification (what phase 2 can prove today):** MM enumerates the modem
-(`mmcli -L`), reports identity/caps (`mmcli -m 0`: Fibocom / NL668 / firmware / IMEI /
-supported modes+bands), correctly reports **SIM absent**, and the AT ports answer
-(`AT+CPIN?` → `+CME ERROR: 10`). Registration and a data bearer need a SIM (phase 2
-part B: `proto modemmanager` interface with APN — template kept with the dev notes).
+**SIM-less verification — DONE (2026-12-26, on-box via sysupgrade).** Confirmed on the
+booted board (`mmcli`):
+- Drivers bind cleanly, no option/cdc_mbim conflict: `drivers: cdc_mbim, option1`;
+  `option` keeps `ttyUSB0-2`, `cdc_mbim` owns `cdc-wdm0` + `wwan0`. The predicted
+  worst case (option stealing If3/If4) did **not** happen — no quirk needed.
+- MM auto-selects the **fibocom** plugin and builds `modem0` from the 5 ports:
+  `cdc-wdm0 (mbim, primary)`, `ttyUSB1 (at)`, `wwan0 (net)`. (ttyUSB0/2 log a harmless
+  "unhandled port type" — MM just doesn't use those diagnostic ports.)
+- Identity/caps: **Fibocom NL668-EAU**, fw `NL668-EAU-00_2.0.01_V1.0.1`, carrier config
+  `ROW_Generic_3GPP`, IMEI present (redacted); supported `gsm-umts, lte` (2G/3G/4G);
+  bands incl. `eutran-1/3/5/7/8/20/28/38/40/41`; IP `ipv4/ipv6/ipv4v6`.
+- SIM state (no SIM in slot): `sim slot paths: slot 1: none (active), slot 2: none`;
+  modem `state: failed / failed reason: sim-missing`. **This is the correct pass** — it
+  proves the full control path works; only registration + bearer remain, which need a SIM.
+- **Modem sysfs path (stable, hardcode into the `device` option):**
+  `/sys/devices/platform/soc/60f8800.usb/6000000.usb/xhci-hcd.1.auto/usb3/3-1`.
+
+**Phase 2 part B (needs a SIM):** add a `proto modemmanager` interface (`device` = the
+path above, `apn`, `iptype`, optional `pincode`/`auth`), put it in the firewall `wan`
+zone, `ifup wwan`, then `mmcli -m 0` / `mmcli -b 0` for registration + bearer. Template
+kept with the dev notes.
 3. ~~**Reclaim NAND** — grow `ubi` toward 512 MiB.~~ ✅ done (full chip in UBI,
    `rootfs_data` 458 MiB).
 4. ~~**Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.~~
