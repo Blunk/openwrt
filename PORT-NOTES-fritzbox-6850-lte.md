@@ -21,7 +21,8 @@ EVA → our second-stage U-Boot (NAND `uboot0`) → `nandboot` (`ubi read kernel
 | NAND | ✅ detected, 512 MiB, fully partitioned into UBI |
 | Ethernet switch (QCA8075, lan1–4) | ✅ works |
 | WiFi (2× QCA4019) | ✅ works (pre-cal extracted from urlader; both radios up) |
-| LTE modem (Fibocom NL668, USB 1508:1001) | ✅ **enumerates** (ttyUSB0-2 + MBIM) — root cause was wrong GPIO resting state, fixed in DTS. Carrier/data connection = next phase |
+| LTE modem (Fibocom NL668, USB 1508:1001) | ✅ **enumerates** (ttyUSB0-2 + MBIM) — root cause was wrong GPIO resting state, fixed in DTS. |
+| LTE control stack (ModemManager + MBIM) | 🟡 **built**, pending on-hardware check. Image carries `modemmanager` + `kmod-usb-net-cdc-mbim` + `kmod-usb-serial-option`. SIM-less verification + APN config = remaining work |
 
 ## Corrections to the initial commit (0c1fa84)
 
@@ -167,10 +168,43 @@ FritzBox-4040-UBOOT, the IPQ4019 2nd-stage U-Boot):
      reset-released auto-starts it. The earlier static-level sweep failed only because it
      never released reset / always held power high.
    - **Enumerated device:** `1508:1001` "Fibocom NL668 Modem" (IAD, Cls=ef). 5 interfaces:
-     If0-2 `ff` → `option` (`ttyUSB0/1/2`); If3 comm **sub `0e` = MBIM** + If4 data. The
-     `option` driver currently grabs If3; the MBIM netdev is not up yet (needs
-     `kmod-usb-net-cdc-mbim` + `umbim`, or switch USB composition). **This is phase 2:
-     actual carrier/data connection** (SIM state, APN, MBIM vs QMI vs PPP over ttyUSB).
+     If0-2 `ff` → `option` (`ttyUSB0/1/2`); If3 comm **sub `0e` = MBIM** + If4 data.
+
+## Phase 2 — LTE control stack: ModemManager + MBIM (2026-12-26, built)
+
+**Decision: ModemManager**, not native uqmi/umbim. The NL668 already presents a clean
+MBIM composition (no need to re-compose via `AT+GTUSBMODE`), and MM's built-in Fibocom
+plugin handles the module's quirks and drives SIM/APN/registration across the MBIM
+control channel plus the AT ports.
+
+**Package change** (`image/generic.mk`): dropped the mismatched QMI stack
+(`kmod-usb-net-qmi-wwan` + `uqmi` — `qmi-wwan` can never bind this MBIM composition) and
+wired:
+```
+kmod-usb-net-cdc-mbim kmod-usb-serial-option modemmanager
+```
+`modemmanager` (1.24.0) pulls `libmbim`/`libqmi`/`glib2`/`dbus`/`ppp` and, with the
+feed's defaults (`WITH_NETIFD`, `WITH_MBIM`, `WITH_QMI`, `WITH_BUILTIN_PLUGINS` all `y`),
+ships the netifd `proto modemmanager` handler, the tty/net/wwan hotplug scripts and the
+built-in Fibocom plugin. `kmod-usb-net-cdc-mbim` auto-adds `kmod-usb-wdm` (→ `cdc-wdm0`).
+`kmod-usb-serial-option` stays for the AT ports MM also uses. Image rebuilt OK
+(`…-squashfs-sysupgrade.bin`, ~10.9 MB).
+
+**Driver-binding note (watch on first boot).** option's `1508:1001` match is a
+device-level `USB_DEVICE()` with no `RSVD()` mask, so in principle option is offered
+every interface. It should still come up clean: the usb-serial core declines If3 (MBIM
+control is interrupt-only, no bulk endpoints) and `cdc_mbim`, on binding If3, immediately
+`usb_driver_claim_interface()`s the If4 data side before the core reaches it. Expected
+result: `ttyUSB0-2` (option) **and** `cdc-wdm0` + an MBIM `wwan` netdev (cdc_mbim). If a
+boot instead shows option holding If3/If4 and no `cdc-wdm0`, the fix is a targeted
+quirk narrowing option's match for `1508:1001` to interface-class `0xff` (patch under
+`target/linux/ipq40xx/patches-*/`), mirroring the `0x2cb7:0x01a0` laptop-variant entry.
+
+**SIM-less verification (what phase 2 can prove today):** MM enumerates the modem
+(`mmcli -L`), reports identity/caps (`mmcli -m 0`: Fibocom / NL668 / firmware / IMEI /
+supported modes+bands), correctly reports **SIM absent**, and the AT ports answer
+(`AT+CPIN?` → `+CME ERROR: 10`). Registration and a data bearer need a SIM (phase 2
+part B: `proto modemmanager` interface with APN — template kept with the dev notes).
 3. ~~**Reclaim NAND** — grow `ubi` toward 512 MiB.~~ ✅ done (full chip in UBI,
    `rootfs_data` 458 MiB).
 4. ~~**Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.~~

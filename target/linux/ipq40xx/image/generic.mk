@@ -283,7 +283,7 @@ define Device/avm_fritzbox-6850-lte
 	DEVICE_MODEL := FRITZ!Box 6850 LTE
 	SOC := qcom-ipq4019
 	DEVICE_PACKAGES := fritz-caldata fritz-tffs-nand \
-		kmod-usb-net-qmi-wwan kmod-usb-serial-option uqmi
+		kmod-usb-net-cdc-mbim kmod-usb-serial-option modemmanager
 endef
 TARGET_DEVICES += avm_fritzbox-6850-lte
 
