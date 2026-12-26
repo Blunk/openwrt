@@ -5,20 +5,23 @@ All hardware facts below are either read off the running board (OpenWrt booted i
 RAM) or taken from AVM's GPL source drop (`osp.avm.de`, `Fritz_Box_HW262-*.dts`).
 Only GPL sources are used; AVM proprietary binaries are never reverse-engineered.
 
-## Status (2026-12-25)
+## Status (2026-12-26)
 
-**OpenWrt boots and runs in RAM.** First successful boot: SNAPSHOT r39594+1,
-kernel 6.18.68, `board_name = avm,fritzbox-6850-lte`.
+**OpenWrt installs to NAND and boots persistently.** Verified boot chain:
+EVA → our second-stage U-Boot (NAND `uboot0`) → `nandboot` (`ubi read kernel`)
+→ `bootm` → Linux, root on ubifs overlay. SNAPSHOT r39594+3, kernel 6.18.68,
+`board_name = avm,fritzbox-6850-lte`.
 
 | Subsystem | State |
 |-----------|-------|
 | Boot (EVA → U-Boot → TFTP → initramfs) | ✅ works |
+| **Persistent install (sysupgrade to NAND, boots standalone)** | ✅ works |
+| **NAND storage reclaimed** | ✅ full 512 MiB in UBI; `rootfs_data` 458 MiB |
 | CPU / RAM | ✅ 4× Cortex-A7, 512 MB RAM |
-| NAND | ✅ detected, 512 MiB (only first 128 MiB partitioned — see below) |
+| NAND | ✅ detected, 512 MiB, fully partitioned into UBI |
 | Ethernet switch (QCA8075, lan1–4) | ✅ works |
 | WiFi (2× QCA4019) | ⚠️ radios probe but no calibration data (see TODO) |
 | LTE modem (Fibocom NL668) | ⚠️ not enumerating — GPIO power-on missing |
-| Persistent install (sysupgrade to NAND) | ⬜ not done yet |
 
 ## Corrections to the initial commit (0c1fa84)
 
@@ -70,12 +73,15 @@ mtd0  SBL1       0x00080000     mtd6  urlader1   0x00040000
 mtd1  MIBIB      0x00080000     mtd7  nand-tffs  0x00840000
 mtd2  QSEE       0x00080000     mtd8  uboot0     0x00400000
 mtd3  CDT        0x00040000     mtd9  uboot1     0x00400000
-mtd4  QSEE_B     0x00080000     mtd10 ubi        0x06d00000 (109 MiB, OpenWrt rootfs+overlay)
+mtd4  QSEE_B     0x00080000     mtd10 ubi        0x1ed00000 (493 MiB, OpenWrt kernel+rootfs+overlay)
 mtd5  urlader0   0x00040000
 ```
-NB: this differs from the U-Boot package's mtdparts (`kernel` / `reserved-kernel`);
-the persistent install must target `uboot0/uboot1` + `ubi` correctly. The U-Boot
-`nandboot` reads the `ubi` volume named `kernel`.
+NB: the Linux `uboot0`/`uboot1` partitions are the same NAND region the U-Boot
+package's mtdparts calls `kernel`/`reserved-kernel` (both at `0xB00000`/`0xF00000`);
+our second-stage U-Boot lives there, written by `mtd write uboot0`/`uboot1`. `ubi`
+starts at `0x1300000` and fills the chip. The U-Boot `nandboot` reads the `ubi`
+volume named `kernel` (a FIT) and `bootm`s it — see the resolution section for the
+malloc fix that made that read work at this geometry.
 
 ## First-flash procedure (RAM, non-destructive)
 
@@ -116,8 +122,50 @@ FritzBox-4040-UBOOT, the IPQ4019 2nd-stage U-Boot):
    get the `AVM-FRITZBox-68xx` variant into `board-2.bin`.
 2. **LTE modem power-on** — NL668 not enumerating (USB shows only root hubs). Drive
    the `wwan` GPIOs (power/reset/vctrl) — AVM uses a sequence, not static hogs.
-3. **Reclaim NAND** — grow `ubi` toward 512 MiB after confirming the upper region
-   is free.
-4. **Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.
-5. Fix the Linux DTS console pinmux to gpio60/61; set U-Boot `fritzboot` to
-   `nandboot`-first for the persistent build.
+3. ~~**Reclaim NAND** — grow `ubi` toward 512 MiB.~~ ✅ done (full chip in UBI,
+   `rootfs_data` 458 MiB).
+4. ~~**Persistent install** — reconcile MTD vs U-Boot layout, then `sysupgrade`.~~
+   ✅ done (boots standalone from NAND; see resolution section above).
+5. Fix the Linux DTS console pinmux to gpio60/61 (U-Boot `fritzboot` already
+   runs `nandboot` first, falling back to TFTP).
+
+## Persistent NAND boot: root cause + fix (2026-12-26, resolved)
+
+Storage reclaim: DTS `ubi` grows to the full chip (`reg = <0x1300000 0x1ed00000>`;
+U-Boot `MTDPARTS_DEFAULT` `ubi` = `504832k` to match). UBI attaches at 493 MiB,
+1970 good PEBs. `sysupgrade` writes volumes `kernel` (dynamic, 16 LEBs =
+`0x3e0000`), `rootfs`, `rootfs_data` (458 MiB), `provisioning`.
+
+The persistent boot first failed in U-Boot `nandboot`: `ubi part ubi` succeeded
+but `ubi read 0x85000000 kernel` failed and the box fell into the `tftpboot`
+recovery loop. Diagnosed without serial via a network-probe U-Boot that pings a
+different marker IP per boot sub-step (`.101` before `ubi part`, `.102` before a
+4 KiB `ubi read`, `.103` before the full read, `.104` before `bootm`), with **no
+TFTP server running** so a failure parks the box at the last-reached marker:
+
+- v1/v2 (bare and sized full read): parked at `.102` → read fails.
+- v3 (4 KiB read, then full read): parked at **`.103`** → the 4 KiB read of LEB 0
+  **succeeds** (volume found, first LEB fine); only the full-LEB read fails.
+
+**Root cause — U-Boot malloc exhaustion, geometry-specific.** In the old
+`common/cmd_ubi.c`, `ubi_volume_read` does `malloc(vol->usable_leb_size)` = one
+full LEB. On the 6850 the erase block is 256 KiB → LEB 248 KiB. UBI attach also
+pins two `vmalloc`'d `peb_size` (256 KiB) buffers (`peb_buf1`/`peb_buf2`) for the
+whole session. The stock arena is only `CONFIG_SYS_MALLOC_LEN = CONFIG_ENV_SIZE_MAX
++ 256 KiB = 512 KiB`, so after attach there is no room for the 248 KiB LEB buffer
+→ `malloc` returns NULL → "NO MEM" → read fails. The 4 KiB probe only needed
+`malloc(4 KiB)`, which fit — hence `.102` passed but `.103` didn't. This is why
+only the 512 MiB 6850 hit it: the 128 MiB fritz boards have 128 KiB erase blocks,
+so attach pins 256 KiB and the LEB buffer is 124 KiB — it all fits in 512 KiB.
+
+**Fix:** bump the heap in `include/configs/fritz6850.h`:
+`#define CONFIG_SYS_MALLOC_LEN (CONFIG_ENV_SIZE_MAX + (4 << 20))`. With that,
+`nandboot=ubi part ubi && ubi read 0x85000000 kernel && bootm 0x85000000` boots
+Linux from NAND (confirmed: box comes up on the installed-squashfs LAN IP).
+
+**Fallback considered, not needed (noted for the future):** a raw-kernel path —
+carve a raw `kernel` MTD partition, `nand read` the FIT directly (no UBI in
+U-Boot), teaching sysupgrade to write the FIT raw. Bulletproof but diverges from
+the upstream 7530 pattern and needs custom sysupgrade/bad-block handling. The
+malloc fix keeps us on the clean 7530-style UBI path, so the raw path stays
+unimplemented.

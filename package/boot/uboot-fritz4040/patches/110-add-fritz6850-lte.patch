@@ -91,7 +91,7 @@ new file mode 100644
 index 0000000..daa8218
 --- /dev/null
 +++ b/include/configs/fritz6850.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,75 @@
 +/*
 + * Configuration for the AVM Fritz!Box 6850 LTE
 + */
@@ -110,7 +110,16 @@ index 0000000..daa8218
 + * DK04_1_C1 (sw_gpio_bga) matches the 4040/7530-class 4-port wiring. */
 +#define CONFIG_AVM_MACHTYPE_OVERRIDE	MACH_TYPE_IPQ40XX_AP_DK04_1_C1
 +#define MTDIDS_DEFAULT		"nand1=nand1"
-+#define MTDPARTS_DEFAULT	"mtdparts=nand1:2816k(urlader)ro,8448k(nand-tffs)ro,4096k(kernel)ro,4096k(reserved-kernel)ro,111616k(ubi)"
++#define MTDPARTS_DEFAULT	"mtdparts=nand1:2816k(urlader)ro,8448k(nand-tffs)ro,4096k(kernel)ro,4096k(reserved-kernel)ro,504832k(ubi)"
++
++/* The 6850 has a 512 MiB NAND with a 256 KiB erase block (248 KiB UBI LEB) -
++ * twice the geometry of the 128 MiB fritz boards. UBI attach pins two
++ * vmalloc'd peb_size (256 KiB) buffers for the whole session, and reading the
++ * kernel volume then needs a further malloc of one full LEB (248 KiB). The
++ * stock 512 KiB malloc arena cannot hold all three, so "ubi read kernel"
++ * fails with NO MEM after a successful "ubi part". Give malloc room to spare. */
++#undef CONFIG_SYS_MALLOC_LEN
++#define CONFIG_SYS_MALLOC_LEN	(CONFIG_ENV_SIZE_MAX + (4 << 20))
 +
 +#undef CONFIG_BOOTDELAY
 +#define CONFIG_BOOTDELAY 3
@@ -121,9 +130,9 @@ index 0000000..daa8218
 +#define CONFIG_EXTRA_ENV_SETTINGS				\
 +	"mtdids=" MTDIDS_DEFAULT "\0"				\
 +	"mtdparts=" MTDPARTS_DEFAULT "\0"			\
-+	"nandboot=ubi part ubi && ubi read 0x85000000 kernel && bootm\0"	\
++	"nandboot=ubi part ubi && ubi read 0x85000000 kernel && bootm 0x85000000\0"	\
 +	"tftpboot=tftpboot && bootm; sleep 2; run tftpboot\0"	\
-+	"fritzboot=run tftpboot;\0"				\
++	"fritzboot=run nandboot; run tftpboot\0"			\
 +
 +#undef V_PROMPT
 +#define V_PROMPT		"(" CONFIG_MODEL ") # "

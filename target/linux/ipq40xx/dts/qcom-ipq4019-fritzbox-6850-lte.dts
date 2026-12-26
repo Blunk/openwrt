@@ -264,7 +264,14 @@
 
 			partition@1300000 {
 				label = "ubi";
-				reg = <0x1300000 0x6d00000>;
+				/*
+				 * Fill the rest of the 512 MiB NAND: 0x1300000..0x20000000.
+				 * The 128 MB-class 7530 layout undersized this to 0x6d00000
+				 * (109 MiB); the 6850's Macronix MX30LF4G28AD is 512 MiB and
+				 * AVM's own UBI reserves >1151 PEBs, so grow ubi to the chip
+				 * end (~494 MiB). Everything below stays identical.
+				 */
+				reg = <0x1300000 0x1ed00000>;
 			};
 		};
 	};
