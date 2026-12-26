@@ -117,12 +117,25 @@
 	};
 
 	/*
-	 * LTE modem (Fibocom NL668-EAU) control lines, GPIO numbers and
-	 * polarities from AVM's GPL device tree (avm,wwan gpio-aggregator:
-	 * reset, disable, power, vctrl). AVM's aggregator exposes these to a
-	 * userspace daemon that performs the power-on sequence; there is no
-	 * in-kernel sequence. Export them so userspace can drive the bring-up.
-	 * Initial state = powered, enabled, out of reset.
+	 * LTE modem (Fibocom NL668-EAU, USB 1508:1001) control lines. GPIO
+	 * numbers come from AVM's GPL device tree (avm,wwan gpio-aggregator:
+	 * reset=gpio10, disable=gpio11, power=gpio9, vctrl=gpio31). AVM's
+	 * aggregator just forwards the lines to a userspace daemon; there is
+	 * no in-kernel sequence. We export them with the resting state that
+	 * brings the modem up by itself - no pulse needed - verified on
+	 * hardware (modem enumerates on usb2/bus3 ~15 s after these are set):
+	 *
+	 *   wwan_vctrl  = 1  enables the VBAT rail; the module auto-powers on.
+	 *   wwan_disable= 0  not in airplane/W_DISABLE.
+	 *   wwan_reset  = 1  RELEASES reset. Despite AVM's "wwan_reset" name and
+	 *                    ACTIVE_HIGH flag, logic 1 = out of reset on this
+	 *                    board (the net is active-low / inverted); the old
+	 *                    default of 0 held the module in reset - the actual
+	 *                    reason it never enumerated.
+	 *   wwan_power  = 0  resting low. gpio9 is a momentary PWRKEY-type line,
+	 *                    not a level enable: holding it HIGH blocks power-on
+	 *                    (modem will not enumerate). It is not needed to
+	 *                    start the module, so it is parked low.
 	 */
 	gpio_export {
 		compatible = "gpio-export";
@@ -130,7 +143,7 @@
 
 		wwan_power {
 			gpio-export,name = "wwan_power";
-			gpio-export,output = <1>;
+			gpio-export,output = <0>;
 			gpios = <&tlmm 9 GPIO_ACTIVE_HIGH>;
 		};
 
@@ -148,7 +161,7 @@
 
 		wwan_reset {
 			gpio-export,name = "wwan_reset";
-			gpio-export,output = <0>;
+			gpio-export,output = <1>;
 			gpios = <&tlmm 10 GPIO_ACTIVE_HIGH>;
 		};
 	};
